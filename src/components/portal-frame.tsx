@@ -1,0 +1,48 @@
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { PortalMenu } from "@/components/portal-menu";
+
+type PortalFrameProps = {
+  children: ReactNode;
+  backHref?: string;
+  backLabel?: string;
+  stepLabel?: string;
+  showTagline?: boolean;
+};
+
+export function PortalFrame({
+  children,
+  backHref,
+  backLabel = "Back",
+  stepLabel,
+  showTagline = false,
+}: PortalFrameProps) {
+  return (
+    <div className="portal-frame">
+      <header className="portal-header">
+        <div className="portal-header__identity">
+          {backHref ? (
+            <Link
+              aria-label={backLabel}
+              className="portal-back"
+              href={backHref}
+            >
+              <span aria-hidden="true">←</span>
+              <span className="portal-back__label">{backLabel}</span>
+            </Link>
+          ) : null}
+          <Link className="portal-wordmark" href="/" aria-label="WiZrd Labs service hub">
+            <span>WiZrd</span>
+            <span className="portal-wordmark__labs">Labs</span>
+          </Link>
+          {showTagline ? (
+            <span className="portal-tagline">Build. Brand. Automate. Grow.</span>
+          ) : null}
+        </div>
+        <PortalMenu />
+        {stepLabel ? <p className="portal-step">{stepLabel}</p> : null}
+      </header>
+      <main className="portal-main">{children}</main>
+    </div>
+  );
+}
