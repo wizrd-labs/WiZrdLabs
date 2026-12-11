@@ -6,6 +6,7 @@ import { browser } from "react-dom";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   clearProjectDraft,
+  getLegacyProjectDraftKeys,
   getProjectDraftKey,
   readProjectDraft,
   writeProjectDraft,
@@ -13,13 +14,14 @@ import {
 } from "@/lib/project-draft";
 import {
   createBriefHref,
-  type PackageOption,
+  formatPrice,
   type ServiceOption,
+  type SelectableOffer,
 } from "@/data/services";
 
 type ConsultationScreenProps = {
   service: ServiceOption;
-  packageOption: PackageOption;
+  packageOption: SelectableOffer;
 };
 
 const suggestedPrompts = [
@@ -35,9 +37,16 @@ export function ConsultationScreen({
 }: ConsultationScreenProps) {
   use(browser("Consultation notes are read from this browser session."));
   const storageKey = getProjectDraftKey(service.id, packageOption.id);
+  const legacyStorageKeys = getLegacyProjectDraftKeys(
+    service.legacyIds,
+    "legacyIds" in packageOption ? packageOption.legacyIds : undefined,
+  );
   const [initialDraft] = useState(() => {
     try {
-      return { messages: readProjectDraft(storageKey).messages, error: null };
+      return {
+        messages: readProjectDraft(storageKey, legacyStorageKeys).messages,
+        error: null,
+      };
     } catch (error) {
       return {
         messages: [],
@@ -100,7 +109,7 @@ export function ConsultationScreen({
     setStatusMessage("Local consultation notes cleared.");
 
     try {
-      clearProjectDraft(storageKey);
+      clearProjectDraft(storageKey, legacyStorageKeys);
       setStorageError(null);
     } catch (error) {
       setStorageError(
@@ -132,7 +141,7 @@ export function ConsultationScreen({
           <h2>{service.name}</h2>
           <div className="consultation-context__package">
             <span>{packageOption.name}</span>
-            <strong>{packageOption.price}</strong>
+            <strong>{formatPrice(packageOption.price)}</strong>
           </div>
           <p className="consultation-context__note">
             Use this space to capture your idea and any details that matter.

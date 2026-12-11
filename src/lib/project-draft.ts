@@ -18,8 +18,24 @@ export function getProjectDraftKey(
   return `${storagePrefix}:${serviceId}:${packageId}`;
 }
 
-export function readProjectDraft(key: string): ProjectDraft {
-  const serializedDraft = window.sessionStorage.getItem(key);
+export function getLegacyProjectDraftKeys(
+  legacyServiceIds: readonly string[] = [],
+  legacyPackageIds: readonly string[] = [],
+): string[] {
+  return legacyServiceIds.flatMap((serviceId) =>
+    legacyPackageIds.map((packageId) => getProjectDraftKey(serviceId, packageId)),
+  );
+}
+
+export function readProjectDraft(
+  key: string,
+  legacyKeys: readonly string[] = [],
+): ProjectDraft {
+  const serializedDraft =
+    window.sessionStorage.getItem(key) ??
+    legacyKeys
+      .map((legacyKey) => window.sessionStorage.getItem(legacyKey))
+      .find((value) => value !== null);
   if (!serializedDraft) {
     return { messages: [] };
   }
@@ -46,8 +62,14 @@ export function writeProjectDraft(key: string, draft: ProjectDraft): void {
   window.sessionStorage.setItem(key, JSON.stringify(draft));
 }
 
-export function clearProjectDraft(key: string): void {
+export function clearProjectDraft(
+  key: string,
+  legacyKeys: readonly string[] = [],
+): void {
   window.sessionStorage.removeItem(key);
+  legacyKeys.forEach((legacyKey) =>
+    window.sessionStorage.removeItem(legacyKey),
+  );
 }
 
 function isProjectDraft(value: unknown): value is ProjectDraft {

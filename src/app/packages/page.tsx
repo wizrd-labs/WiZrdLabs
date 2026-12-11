@@ -4,6 +4,7 @@ import { PortalFrame } from "@/components/portal-frame";
 import { RouteNotice } from "@/components/route-notice";
 import {
   createServiceCategoryHref,
+  getLegacyServiceNotice,
   getService,
 } from "@/data/services";
 import { getSingleQueryValue, type RouteSearchParams } from "@/lib/route-query";
@@ -30,7 +31,8 @@ export default function PackagesPage({ searchParams }: PackagesPageProps) {
 
 async function PackagesPageContent({ searchParams }: PackagesPageProps) {
   const query = await searchParams;
-  const service = getService(getSingleQueryValue(query.service));
+  const serviceId = getSingleQueryValue(query.service);
+  const service = getService(serviceId);
 
   if (!service) {
     return (
@@ -40,9 +42,15 @@ async function PackagesPageContent({ searchParams }: PackagesPageProps) {
         stepLabel="03 / PACKAGE"
       >
         <RouteNotice
-          description="Choose a category and service to see the available package options."
+          description={
+            getLegacyServiceNotice(serviceId)?.description ??
+            "Choose a category and service to see the available package options."
+          }
           eyebrow="SERVICE NOT FOUND"
-          title="This service link is not valid."
+          title={
+            getLegacyServiceNotice(serviceId)?.title ??
+            "This service link is not valid."
+          }
         />
       </PortalFrame>
     );

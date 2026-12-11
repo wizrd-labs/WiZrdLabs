@@ -1,110 +1,58 @@
-export type ServiceCategoryId = "software" | "brand" | "growth";
+import {
+  catalogueVersion,
+  formatPrice,
+  serviceCategories,
+  type PackageOption,
+  type Price,
+  type SelectableOffer,
+  type ServiceCategory,
+  type ServiceCategoryId,
+  type ServiceOption,
+  type StandaloneOffer,
+} from "@/data/catalogue";
 
-export type PackageOption = {
-  id: string;
-  name: string;
-  price: string;
-  priceType: "fixed" | "quote";
+export {
+  catalogueVersion,
+  formatPrice,
+  serviceCategories,
+  type PackageOption,
+  type Price,
+  type SelectableOffer,
+  type ServiceCategory,
+  type ServiceCategoryId,
+  type ServiceOption,
+  type StandaloneOffer,
 };
 
-export type ServiceOption = {
+const flattenedServices: ServiceOption[] = [];
+serviceCategories.forEach((category) => {
+  category.services.forEach((serviceOption) =>
+    flattenedServices.push(serviceOption),
+  );
+});
+export const serviceCatalog: readonly ServiceOption[] = flattenedServices;
+
+export const inactiveServiceIdeas = [
+  {
+    id: "progressive-web-apps",
+    name: "Progressive Web Apps",
+    categoryId: "software",
+  },
+  {
+    id: "hosting-maintenance",
+    name: "Hosting & Maintenance",
+    categoryId: "software",
+  },
+] as const satisfies readonly {
   id: string;
   name: string;
   categoryId: ServiceCategoryId;
-  packages: readonly PackageOption[];
-};
+}[];
 
-export type ServiceCategory = {
-  id: ServiceCategoryId;
-  shortName: string;
-  name: string;
-  description: string;
-  services: readonly ServiceOption[];
-};
-
-const websitePackages = [
-  { id: "starter", name: "Starter", price: "$225", priceType: "fixed" },
-  { id: "standard", name: "Standard", price: "$450", priceType: "fixed" },
-  {
-    id: "professional",
-    name: "Professional",
-    price: "$1,200",
-    priceType: "fixed",
-  },
-] as const satisfies readonly PackageOption[];
-
-const customQuote = [
-  {
-    id: "custom-quote",
-    name: "Custom Quote",
-    price: "Custom Quote",
-    priceType: "quote",
-  },
-] as const satisfies readonly PackageOption[];
-
-function service(
-  id: string,
-  name: string,
-  categoryId: ServiceCategoryId,
-): ServiceOption {
-  return {
-    id,
-    name,
-    categoryId,
-    packages: id === "website-development" ? websitePackages : customQuote,
-  };
-}
-
-export const serviceCategories = [
-  {
-    id: "software",
-    shortName: "Software",
-    name: "Software, Web & App Solutions",
-    description: "Web, apps, online stores, business systems and automation.",
-    services: [
-      service("website-development", "Website Development", "software"),
-      service("e-commerce", "E-Commerce", "software"),
-      service("mobile-applications", "Mobile Applications", "software"),
-      service("progressive-web-apps", "Progressive Web Apps", "software"),
-      service("booking-scheduling", "Booking & Scheduling", "software"),
-      service("crm-client-portals", "CRM & Client Portals", "software"),
-      service("invoicing-tools", "Invoicing Tools", "software"),
-      service("stock-inventory-tracker", "Stock & Inventory Tracker", "software"),
-      service("pos-systems", "POS Systems", "software"),
-      service("automation-ai", "Automation & AI", "software"),
-      service("hosting-maintenance", "Hosting & Maintenance", "software"),
-    ],
-  },
-  {
-    id: "brand",
-    shortName: "Brand & Design",
-    name: "Branding, Design & Print Assets",
-    description: "Visual identities, print, packaging and social media design.",
-    services: [
-      service("logo-design", "Logo Design", "brand"),
-      service("brand-identity", "Brand Identity", "brand"),
-      service("business-cards-print", "Business Cards & Print", "brand"),
-      service("packaging-design", "Packaging Design", "brand"),
-      service("social-media-branding", "Social Media Branding", "brand"),
-    ],
-  },
-  {
-    id: "growth",
-    shortName: "Marketing",
-    name: "Marketing, Content & Growth",
-    description: "SEO, advertising, content, video and email marketing.",
-    services: [
-      service("seo-services", "SEO Services", "growth"),
-      service("paid-advertising", "Paid Advertising", "growth"),
-      service("content-creation", "Content Creation", "growth"),
-      service("video-content", "Video Content", "growth"),
-      service("email-marketing", "Email Marketing", "growth"),
-    ],
-  },
-] as const satisfies readonly ServiceCategory[];
-
-export const serviceCatalog: readonly ServiceOption[] =
-  serviceCategories.flatMap((category) => category.services);
+const splitLegacyServiceId = "crm-client-portals";
+const retiredServiceIds = new Set<string>(
+  inactiveServiceIdeas.map((service) => service.id),
+);
 
 export function getServiceCategory(
   categoryId: string | null,
@@ -119,14 +67,58 @@ export function createServiceCategoryHref(
 }
 
 export function getService(serviceId: string | null): ServiceOption | undefined {
-  return serviceCatalog.find((serviceOption) => serviceOption.id === serviceId);
+  if (!serviceId || serviceId === splitLegacyServiceId || retiredServiceIds.has(serviceId)) {
+    return undefined;
+  }
+
+  return serviceCatalog.find(
+    (serviceOption) =>
+      serviceOption.id === serviceId ||
+      serviceOption.legacyIds?.includes(serviceId),
+  );
+}
+
+export function getLegacyServiceNotice(serviceId: string | null): {
+  title: string;
+  description: string;
+} | undefined {
+  if (serviceId === splitLegacyServiceId) {
+    return {
+      title: "Choose the service you meant.",
+      description:
+        "This older combined link now represents two separate services: CRM Systems and Client Portal Solutions. Choose one from the Software & Digital Systems category to continue.",
+    };
+  }
+
+  if (serviceId && retiredServiceIds.has(serviceId)) {
+    return {
+      title: "This service is not in the active catalogue.",
+      description:
+        "Progressive Web Apps and Hosting & Maintenance are not part of approved catalogue v1. Browse the active software services to choose an available catalogue entry.",
+    };
+  }
+
+  return undefined;
 }
 
 export function getPackage(
   serviceOption: ServiceOption,
   packageId: string | null,
-): PackageOption | undefined {
-  return serviceOption.packages.find((packageOption) => packageOption.id === packageId);
+): SelectableOffer | undefined {
+  if (!packageId) {
+    return undefined;
+  }
+
+  return (
+    serviceOption.packages.find(
+      (packageOption) =>
+        packageOption.id === packageId ||
+        packageOption.legacyIds?.includes(packageId),
+    ) ??
+    serviceOption.standaloneOffers.find(
+      (standaloneOffer) => standaloneOffer.id === packageId,
+    )
+  );
 }
 
 export function createConsultationHref(

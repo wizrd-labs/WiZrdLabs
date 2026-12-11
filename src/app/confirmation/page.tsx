@@ -2,7 +2,11 @@ import { Suspense } from "react";
 import { PortalFrame } from "@/components/portal-frame";
 import { RouteNotice } from "@/components/route-notice";
 import { SubmissionState } from "@/components/submission-state";
-import { getPackage, getService } from "@/data/services";
+import {
+  getLegacyServiceNotice,
+  getPackage,
+  getService,
+} from "@/data/services";
 import {
   getSingleQueryValue,
   type RouteSearchParams,
@@ -34,7 +38,8 @@ async function ConfirmationPageContent({
   searchParams,
 }: ConfirmationPageProps) {
   const query = await searchParams;
-  const service = getService(getSingleQueryValue(query.service));
+  const serviceId = getSingleQueryValue(query.service);
+  const service = getService(serviceId);
   const packageOption = service
     ? getPackage(service, getSingleQueryValue(query.package))
     : undefined;
@@ -47,9 +52,15 @@ async function ConfirmationPageContent({
         stepLabel="06 / STATUS"
       >
         <RouteNotice
-          description="Return to the service hub to begin with a valid selection."
+          description={
+            getLegacyServiceNotice(serviceId)?.description ??
+            "Return to the service hub to begin with a valid selection."
+          }
           eyebrow="SELECTION NOT FOUND"
-          title="This submission link is not valid."
+          title={
+            getLegacyServiceNotice(serviceId)?.title ??
+            "This submission link is not valid."
+          }
         />
       </PortalFrame>
     );

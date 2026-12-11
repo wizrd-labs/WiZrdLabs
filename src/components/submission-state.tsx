@@ -6,18 +6,20 @@ import { browser } from "react-dom";
 import { useState } from "react";
 import { RouteNotice } from "@/components/route-notice";
 import {
+  getLegacyProjectDraftKeys,
   getProjectDraftKey,
   readProjectDraft,
 } from "@/lib/project-draft";
 import {
   createBriefHref,
-  type PackageOption,
+  formatPrice,
+  type SelectableOffer,
   type ServiceOption,
 } from "@/data/services";
 
 type SubmissionStateProps = {
   service: ServiceOption;
-  packageOption: PackageOption;
+  packageOption: SelectableOffer;
 };
 
 export function SubmissionState({
@@ -26,9 +28,16 @@ export function SubmissionState({
 }: SubmissionStateProps) {
   use(browser("Submission status is read from this browser session."));
   const storageKey = getProjectDraftKey(service.id, packageOption.id);
+  const legacyStorageKeys = getLegacyProjectDraftKeys(
+    service.legacyIds,
+    "legacyIds" in packageOption ? packageOption.legacyIds : undefined,
+  );
   const [draftState] = useState(() => {
     try {
-      return { draft: readProjectDraft(storageKey), error: null };
+      return {
+        draft: readProjectDraft(storageKey, legacyStorageKeys),
+        error: null,
+      };
     } catch (error) {
       return {
         draft: null,
@@ -77,7 +86,7 @@ export function SubmissionState({
       <div className="submission-summary">
         <span>{service.name}</span>
         <strong>
-          {packageOption.name} <i>{packageOption.price}</i>
+          {packageOption.name} <i>{formatPrice(packageOption.price)}</i>
         </strong>
       </div>
       <p className="submission-screen__note">

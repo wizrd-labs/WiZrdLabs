@@ -4,6 +4,7 @@ import { PortalFrame } from "@/components/portal-frame";
 import { RouteNotice } from "@/components/route-notice";
 import {
   createConsultationHref,
+  getLegacyServiceNotice,
   getPackage,
   getService,
 } from "@/data/services";
@@ -31,7 +32,8 @@ export default function BriefPage({ searchParams }: BriefPageProps) {
 
 async function BriefPageContent({ searchParams }: BriefPageProps) {
   const query = await searchParams;
-  const service = getService(getSingleQueryValue(query.service));
+  const serviceId = getSingleQueryValue(query.service);
+  const service = getService(serviceId);
   const packageOption = service
     ? getPackage(service, getSingleQueryValue(query.package))
     : undefined;
@@ -44,9 +46,15 @@ async function BriefPageContent({ searchParams }: BriefPageProps) {
         stepLabel="05 / BRIEF REVIEW"
       >
         <RouteNotice
-          description="Return to the service hub and choose a valid service and package first."
+          description={
+            getLegacyServiceNotice(serviceId)?.description ??
+            "Return to the service hub and choose a valid service and package first."
+          }
           eyebrow="SELECTION NOT FOUND"
-          title="This project brief link is not valid."
+          title={
+            getLegacyServiceNotice(serviceId)?.title ??
+            "This project brief link is not valid."
+          }
         />
       </PortalFrame>
     );

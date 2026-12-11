@@ -2,7 +2,11 @@ import { Suspense } from "react";
 import { ConsultationScreen } from "@/components/consultation-screen";
 import { PortalFrame } from "@/components/portal-frame";
 import { RouteNotice } from "@/components/route-notice";
-import { getPackage, getService } from "@/data/services";
+import {
+  getLegacyServiceNotice,
+  getPackage,
+  getService,
+} from "@/data/services";
 import { getSingleQueryValue, type RouteSearchParams } from "@/lib/route-query";
 
 type ConsultationPageProps = {
@@ -31,7 +35,8 @@ async function ConsultationPageContent({
   searchParams,
 }: ConsultationPageProps) {
   const query = await searchParams;
-  const service = getService(getSingleQueryValue(query.service));
+  const serviceId = getSingleQueryValue(query.service);
+  const service = getService(serviceId);
   const packageOption = service
     ? getPackage(service, getSingleQueryValue(query.package))
     : undefined;
@@ -49,10 +54,16 @@ async function ConsultationPageContent({
               ? `/packages?${new URLSearchParams({ service: service.id }).toString()}`
               : "/"
           }
-          actionLabel={service ? "Choose a package" : "Return to services"}
-          description="The service or package in this link could not be found."
+          actionLabel={service ? "Choose a package" : "Browse services"}
+          description={
+            getLegacyServiceNotice(serviceId)?.description ??
+            "The service or package in this link could not be found."
+          }
           eyebrow="SELECTION NOT FOUND"
-          title="This consultation link is not valid."
+          title={
+            getLegacyServiceNotice(serviceId)?.title ??
+            "This consultation link is not valid."
+          }
         />
       </PortalFrame>
     );

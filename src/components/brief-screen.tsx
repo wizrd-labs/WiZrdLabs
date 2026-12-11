@@ -6,6 +6,7 @@ import { use } from "react";
 import { browser } from "react-dom";
 import { useState, type ReactNode } from "react";
 import {
+  getLegacyProjectDraftKeys,
   getProjectDraftKey,
   readProjectDraft,
   writeProjectDraft,
@@ -14,24 +15,32 @@ import {
 import {
   createConfirmationHref,
   createConsultationHref,
-  type PackageOption,
+  formatPrice,
+  type SelectableOffer,
   type ServiceOption,
 } from "@/data/services";
 
 type BriefScreenProps = {
   service: ServiceOption;
-  packageOption: PackageOption;
+  packageOption: SelectableOffer;
 };
 
 export function BriefScreen({ service, packageOption }: BriefScreenProps) {
   use(browser("The project brief is based on notes in this browser session."));
   const storageKey = getProjectDraftKey(service.id, packageOption.id);
+  const legacyStorageKeys = getLegacyProjectDraftKeys(
+    service.legacyIds,
+    "legacyIds" in packageOption ? packageOption.legacyIds : undefined,
+  );
   const [initialDraft] = useState<{
     draft: ProjectDraft;
     error: string | null;
   }>(() => {
     try {
-      return { draft: readProjectDraft(storageKey), error: null };
+      return {
+        draft: readProjectDraft(storageKey, legacyStorageKeys),
+        error: null,
+      };
     } catch (error) {
       return {
         draft: { messages: [] },
@@ -92,7 +101,7 @@ export function BriefScreen({ service, packageOption }: BriefScreenProps) {
         <span>
           <small>PACKAGE</small>
           <strong>
-            {packageOption.name} <i>{packageOption.price}</i>
+            {packageOption.name} <i>{formatPrice(packageOption.price)}</i>
           </strong>
         </span>
       </div>
@@ -145,8 +154,9 @@ export function BriefScreen({ service, packageOption }: BriefScreenProps) {
 
         <BriefSection title="Deliverables">
           <p>
-            To be agreed. The package selection does not define deliverables
-            until WiZrd Labs confirms the scope.
+            The approved catalogue defines the selected offer&apos;s listed
+            scope. Project-specific requirements, exclusions and any custom
+            quotation still need confirmation by WiZrd Labs.
           </p>
         </BriefSection>
 
@@ -159,7 +169,7 @@ export function BriefScreen({ service, packageOption }: BriefScreenProps) {
 
         <BriefSection title="Price assumptions">
           <p>
-            Selected package: {packageOption.name} ({packageOption.price}).
+            Selected offer: {packageOption.name} ({formatPrice(packageOption.price)}).
             Additional costs, final scope and delivery terms have not been
             assessed and must be confirmed by WiZrd Labs.
           </p>
