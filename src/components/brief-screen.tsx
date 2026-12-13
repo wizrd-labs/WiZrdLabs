@@ -6,12 +6,15 @@ import { use } from "react";
 import { browser } from "react-dom";
 import { useState, type ReactNode } from "react";
 import {
+  createEmptyProjectDraft,
   getLegacyProjectDraftKeys,
   getProjectDraftKey,
   readProjectDraft,
   writeProjectDraft,
   type ProjectDraft,
 } from "@/lib/project-draft";
+import { getConsultationQuestions } from "@/data/consultation-questions";
+import { getServiceProfile } from "@/data/service-profiles";
 import {
   createConfirmationHref,
   createConsultationHref,
@@ -43,7 +46,7 @@ export function BriefScreen({ service, packageOption }: BriefScreenProps) {
       };
     } catch (error) {
       return {
-        draft: { messages: [] },
+        draft: createEmptyProjectDraft(service.id, packageOption.id),
         error:
           error instanceof Error
             ? error.message
@@ -62,7 +65,6 @@ export function BriefScreen({ service, packageOption }: BriefScreenProps) {
     if (!accepted) {
       return;
     }
-
     const acceptedDraft = { ...draft, acceptedAt: Date.now() };
     try {
       writeProjectDraft(storageKey, acceptedDraft);
@@ -74,6 +76,26 @@ export function BriefScreen({ service, packageOption }: BriefScreenProps) {
         error instanceof Error
           ? error.message
           : "Your review could not be saved in this browser session.",
+      );
+    }
+  }
+
+  function handleBriefEdit(sectionId: string, value: string) {
+    const nextDraft = {
+      ...draft,
+      briefEdits: { ...draft.briefEdits, [sectionId]: value },
+      acceptedAt: undefined,
+    };
+    setDraft(nextDraft);
+    setAccepted(false);
+    try {
+      writeProjectDraft(storageKey, nextDraft);
+      setStorageError(null);
+    } catch (error) {
+      setStorageError(
+        error instanceof Error
+          ? error.message
+          : "The edited brief could not be saved locally.",
       );
     }
   }
@@ -107,17 +129,107 @@ export function BriefScreen({ service, packageOption }: BriefScreenProps) {
       </div>
 
       <div className="brief-content">
-        <BriefSection
-          className="brief-section--wide"
-          title="Project overview"
-        >
+        <BriefSection className="brief-section--wide" title="1. Project overview">
+          <EditableBriefField
+            id="project-overview"
+            label="Project overview"
+            value={
+              draft.briefEdits["project-overview"] ??
+              `${getServiceProfile(service.id as Parameters<typeof getServiceProfile>[0]).overview} Intended selection: ${packageOption.name}.`
+            }
+            onChange={handleBriefEdit}
+          />
+        </BriefSection>
+
+        <BriefSection title="2. Business and customer context">
+          <EditableBriefField
+            id="business-context"
+            label="Business and customer context"
+            value={
+              draft.briefEdits["business-context"] ??
+              draft.answers["business-type"] ??
+              "Not supplied."
+            }
+            onChange={handleBriefEdit}
+          />
+        </BriefSection>
+
+        <BriefSection title="3. Goals and expected outcomes">
+          <EditableBriefField
+            id="goals"
+            label="Goals and expected outcomes"
+            value={
+              draft.briefEdits.goals ??
+              draft.answers["project-objective"] ??
+              "Not supplied."
+            }
+            onChange={handleBriefEdit}
+            rows={4}
+          />
+        </BriefSection>
+
+        <BriefSection title="4. Functional or creative requirements">
+          {getConsultationQuestions(
+            service.id as Parameters<typeof getConsultationQuestions>[0],
+          ).map((question) => {
+            const answer = draft.answers[question.id];
+            if (!answer) return null;
+            return (
+              <EditableBriefField
+                id={`answer-${question.id}`}
+                key={question.id}
+                label={question.label}
+                value={
+                  draft.briefEdits[`answer-${question.id}`] ?? answer
+                }
+                onChange={handleBriefEdit}
+                rows={3}
+              />
+            );
+          })}
+          {!Object.keys(draft.answers).length ? (
+            <p>No consultation answers have been supplied.</p>
+          ) : null}
+        </BriefSection>
+
+        <BriefSection title="5. Deliverables and approved scope">
+          <ul className="brief-notes">
+            {packageOption.scope.map((statement, index) => (
+              <li key={`${statement.text}-${index}`}>
+                <span>{String(index + 1).padStart(2, "0")}</span>
+                {statement.tags.includes("excluded")
+                  ? `Exclusion: ${statement.text}`
+                  : statement.text}
+              </li>
+            ))}
+          </ul>
+        </BriefSection>
+
+        <BriefSection title="6. Dependencies and customer materials">
+          <EditableBriefField
+            id="dependencies"
+            label="Customer-provided materials and dependencies"
+            value={
+              draft.briefEdits.dependencies ??
+              draft.answers.materials ??
+              "Not supplied."
+            }
+            onChange={handleBriefEdit}
+            rows={4}
+          />
+        </BriefSection>
+
+        <BriefSection title="7. Timeline expectations">
           <p>
-            This is a draft preview, not an AI-generated summary. Review the
-            notes you saved below and clarify anything that is missing.
+            {packageOption.timeline ??
+              "No package timeline is specified in the approved catalogue."}
+            {draft.answers.timing
+              ? ` Customer target: ${draft.answers.timing}.`
+              : " Customer target date: not supplied."}
           </p>
         </BriefSection>
 
-        <BriefSection title="Requirements">
+        <BriefSection title="8. Additional notes">
           {draft.messages.length ? (
             <ul className="brief-notes">
               {draft.messages.map((message, index) => (
@@ -128,51 +240,21 @@ export function BriefScreen({ service, packageOption }: BriefScreenProps) {
               ))}
             </ul>
           ) : (
-            <p>No project notes have been added to this draft.</p>
+            <p>{draft.answers["additional-notes"] ?? "No additional notes supplied."}</p>
           )}
         </BriefSection>
 
-        <BriefSection title="Functional specifications">
+        <BriefSection title="9. Selected package and commercial scope">
           <p>
-            Not defined in this preview. Functionality will need to be reviewed
-            and agreed with WiZrd Labs.
+            Approved package: {packageOption.name} ({formatPrice(packageOption.price)}).
           </p>
-        </BriefSection>
-
-        <BriefSection title="Design direction">
           <p>
-            Not defined in this preview. No design decisions have been assumed.
+            Revisions: {packageOption.revisionAllowance ?? "Not specified in the approved catalogue."}
           </p>
-        </BriefSection>
-
-        <BriefSection title="Integrations">
           <p>
-            No integrations have been confirmed. Any required systems or
-            connections must be reviewed with WiZrd Labs.
+            Support: {packageOption.supportPeriod ?? "Not specified in the approved catalogue."}
           </p>
-        </BriefSection>
-
-        <BriefSection title="Deliverables">
-          <p>
-            The approved catalogue defines the selected offer&apos;s listed
-            scope. Project-specific requirements, exclusions and any custom
-            quotation still need confirmation by WiZrd Labs.
-          </p>
-        </BriefSection>
-
-        <BriefSection title="Outstanding questions">
-          <p>
-            WiZrd AI is not connected, so this preview has not generated
-            follow-up questions. Requirements still need human review.
-          </p>
-        </BriefSection>
-
-        <BriefSection title="Price assumptions">
-          <p>
-            Selected offer: {packageOption.name} ({formatPrice(packageOption.price)}).
-            Additional costs, final scope and delivery terms have not been
-            assessed and must be confirmed by WiZrd Labs.
-          </p>
+          <p>{service.commercialTerms.sourceText}</p>
         </BriefSection>
       </div>
 
@@ -212,6 +294,32 @@ type BriefSectionProps = {
   className?: string;
   title: string;
 };
+
+function EditableBriefField({
+  id,
+  label,
+  value,
+  onChange,
+  rows = 3,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (sectionId: string, value: string) => void;
+  rows?: number;
+}) {
+  return (
+    <label className="brief-edit-field">
+      <span>{label}</span>
+      <textarea
+        id={id}
+        onChange={(event) => onChange(id, event.target.value)}
+        rows={rows}
+        value={value}
+      />
+    </label>
+  );
+}
 
 function BriefSection({ children, className = "", title }: BriefSectionProps) {
   return (

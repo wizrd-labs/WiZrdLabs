@@ -1,15 +1,60 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { createAuthHref } from "@/lib/auth-routes";
+import { createClient } from "@/lib/supabase/client";
 
-const unavailableLinks = ["Sign in", "Reviews", "Contact / support"] as const;
+const unavailableLinks = ["Reviews", "Contact / support"] as const;
 const socialPlatforms = ["WhatsApp", "Facebook", "Instagram", "TikTok", "X"] as const;
 
 export function PortalMenu() {
+  const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
+  const [authMessage, setAuthMessage] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const supabase = createClient();
+    if (!supabase) {
+      return;
+    }
+
+    let active = true;
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (active) {
+        setIsAuthenticated(Boolean(session?.user));
+      }
+    });
+
+    void supabase.auth
+      .getSession()
+      .then(({ data, error }) => {
+        if (active) {
+          if (error) {
+            setAuthMessage("Your sign-in status could not be checked.");
+            return;
+          }
+          setIsAuthenticated(Boolean(data.session?.user));
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setAuthMessage("Your sign-in status could not be checked.");
+        }
+      });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOpen) {
@@ -45,6 +90,52 @@ export function PortalMenu() {
     setIsOpen(false);
   }
 
+  function handleAuthNavigation(
+    event: MouseEvent<HTMLAnchorElement>,
+    route: "/login" | "/signup",
+  ) {
+    if (
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+
+    event.preventDefault();
+    const currentDestination = `${window.location.pathname}${window.location.search}`;
+    router.push(createAuthHref(route, currentDestination));
+    closeMenu();
+  }
+
+  async function handleSignOut() {
+    const supabase = createClient();
+    if (!supabase) {
+      setAuthMessage("Supabase is not configured.");
+      return;
+    }
+
+    setIsSigningOut(true);
+    setAuthMessage(null);
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) {
+        setAuthMessage("You could not be signed out. Please try again.");
+        return;
+      }
+
+      setIsAuthenticated(false);
+      closeMenu();
+      router.refresh();
+    } catch {
+      setAuthMessage("You could not be signed out. Please try again.");
+    } finally {
+      setIsSigningOut(false);
+    }
+  }
+
   return (
     <div className="portal-menu" ref={menuRef}>
       <button
@@ -62,6 +153,14 @@ export function PortalMenu() {
         <span>Menu</span>
       </button>
 
+      {isOpen && (
+        <div
+          aria-hidden="true"
+          className="portal-menu__backdrop"
+          onClick={closeMenu}
+        />
+      )}
+
       <nav
         aria-label="Quick links and social channels"
         className="portal-menu__panel"
@@ -70,6 +169,59 @@ export function PortalMenu() {
       >
         <p className="portal-menu__eyebrow">Explore WiZrd Labs</p>
         <ul className="portal-menu__links">
+          {isAuthenticated ? (
+            <>
+              <li>
+                <Link
+                  className="portal-menu__link portal-menu__link--available"
+                  href="/account"
+                  onClick={closeMenu}
+                >
+                  <span>My profile</span>
+                  <span aria-hidden="true" className="portal-menu__arrow">
+                    ↗
+                  </span>
+                </Link>
+              </li>
+              <li>
+                <button
+                  className="portal-menu__link portal-menu__link--available"
+                  disabled={isSigningOut}
+                  onClick={handleSignOut}
+                  type="button"
+                >
+                  <span>{isSigningOut ? "Signing out…" : "Sign out"}</span>
+                </button>
+              </li>
+            </>
+          ) : (
+            <>
+              <li>
+                <Link
+                  className="portal-menu__link portal-menu__link--available"
+                  href="/login"
+                  onClick={(event) => handleAuthNavigation(event, "/login")}
+                >
+                  <span>Sign in</span>
+                  <span aria-hidden="true" className="portal-menu__arrow">
+                    ↗
+                  </span>
+                </Link>
+              </li>
+              <li>
+                <Link
+                  className="portal-menu__link portal-menu__link--available"
+                  href="/signup"
+                  onClick={(event) => handleAuthNavigation(event, "/signup")}
+                >
+                  <span>Create account</span>
+                  <span aria-hidden="true" className="portal-menu__arrow">
+                    ↗
+                  </span>
+                </Link>
+              </li>
+            </>
+          )}
           {unavailableLinks.map((label) => (
             <li key={label}>
               <button
@@ -83,6 +235,13 @@ export function PortalMenu() {
               </button>
             </li>
           ))}
+          {authMessage && (
+            <li>
+              <p className="portal-menu__error" role="status">
+                {authMessage}
+              </p>
+            </li>
+          )}
           <li>
             <Link
               className="portal-menu__link portal-menu__link--available"

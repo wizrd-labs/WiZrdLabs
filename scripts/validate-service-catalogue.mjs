@@ -67,6 +67,8 @@ function assertCatalogueRelationships(categories) {
 
 try {
   const source = await readFile(cataloguePath, "utf8");
+  const questionsPath = resolve(root, "src/data/consultation-questions.ts");
+  const questionsSource = await readFile(questionsPath, "utf8");
   const result = ts.transpileModule(source, {
     compilerOptions: {
       module: ts.ModuleKind.ESNext,
@@ -93,6 +95,25 @@ try {
   await writeFile(compiledPath, result.outputText, "utf8");
   const { catalogueVersion, formatPrice, serviceCategories } = await import(
     pathToFileURL(compiledPath).href
+  );
+  const questionsResult = ts.transpileModule(questionsSource, {
+    compilerOptions: {
+      module: ts.ModuleKind.ESNext,
+      target: ts.ScriptTarget.ES2022,
+    },
+    fileName: "consultation-questions.ts",
+  });
+  const questionsCompiledPath = join(
+    temporaryDirectory,
+    "consultation-questions.mjs",
+  );
+  await writeFile(
+    questionsCompiledPath,
+    questionsResult.outputText,
+    "utf8",
+  );
+  const { consultationQuestions } = await import(
+    pathToFileURL(questionsCompiledPath).href
   );
   const specification = await readFile(specificationPath, "utf8");
 
@@ -282,6 +303,37 @@ try {
   assert.equal(activeServiceIds.length, 20);
   assert.equal(new Set(activeServiceIds).size, activeServiceIds.length);
   assert.deepEqual(new Set(activeServiceIds), expectedServiceIds);
+  assert.equal(
+    Object.keys(consultationQuestions).length,
+    20,
+    "Every active service must have a consultation question configuration.",
+  );
+  for (const serviceId of activeServiceIds) {
+    const questions = consultationQuestions[serviceId];
+    assert.ok(
+      Array.isArray(questions) && questions.length >= 7,
+      `${serviceId} needs a complete service-specific consultation configuration.`,
+    );
+    const questionIds = questions.map((question) => question.id);
+    assert.equal(
+      new Set(questionIds).size,
+      questionIds.length,
+      `${serviceId} has duplicate consultation question IDs.`,
+    );
+    assert.ok(
+      questions.every(
+        (question) =>
+          typeof question.id === "string" &&
+          question.id.trim().length > 0 &&
+          typeof question.label === "string" &&
+          question.label.trim().length > 0 &&
+          ["text", "textarea", "select", "checkbox", "number"].includes(
+            question.type,
+          ),
+      ),
+      `${serviceId} contains an invalid consultation question definition.`,
+    );
+  }
   assert.equal(corePackages.length, 80);
   assert.equal(standaloneOffers.length, 10);
   assert.equal(new Set(corePackages.map((offer) => offer.id)).size, 80);

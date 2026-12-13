@@ -6,6 +6,7 @@ import { browser } from "react-dom";
 import { useState } from "react";
 import { RouteNotice } from "@/components/route-notice";
 import {
+  createEmptyProjectDraft,
   getLegacyProjectDraftKeys,
   getProjectDraftKey,
   readProjectDraft,
@@ -40,7 +41,7 @@ export function SubmissionState({
       };
     } catch (error) {
       return {
-        draft: null,
+        draft: createEmptyProjectDraft(service.id, packageOption.id),
         error:
           error instanceof Error
             ? error.message

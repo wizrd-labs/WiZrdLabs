@@ -80,6 +80,15 @@ function OfferCard({
   service,
   standalone = false,
 }: OfferCardProps) {
+  const suitability = standalone
+    ? "Suitable for a targeted need that matches this standalone offer."
+    : index === 0
+      ? "Suitable for a focused starting scope with the listed limits."
+      : index === 1
+        ? "Suitable for a growing scope that needs more capacity."
+        : index === 2
+          ? "Suitable for established operations needing broader coverage."
+          : "Suitable for complex or custom requirements requiring discovery.";
   const includedScope = offer.scope.filter(
     (statement) => !statement.tags.includes("excluded"),
   );
@@ -109,6 +118,10 @@ function OfferCard({
       <h2>{offer.name}</h2>
       <p className="package-option__price">{formatPrice(offer.price)}</p>
       <p className="package-option__note">{priceNote}</p>
+      <p className="package-option__suitability">
+        <span>SUITABLE FOR</span>
+        {suitability}
+      </p>
 
       {offer.scope.length > 0 && (
         <>

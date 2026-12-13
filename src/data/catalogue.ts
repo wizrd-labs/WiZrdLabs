@@ -5157,6 +5157,9 @@ export const serviceCategories = [
   }
 ] as const satisfies readonly ServiceCategory[];
 
+export type CatalogueServiceId =
+  (typeof serviceCategories)[number]["services"][number]["id"];
+
 export function formatPrice(price: Price): string {
   if (price.pricingMode === "custom") {
     return "Custom quotation";

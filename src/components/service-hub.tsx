@@ -1,11 +1,36 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { ArrowIcon } from "@/components/arrow-icon";
 import { PortalFrame } from "@/components/portal-frame";
 import { RotatingHeadline } from "@/components/rotating-headline";
 import {
   createServiceCategoryHref,
   serviceCategories,
+  type ServiceCategoryId,
 } from "@/data/services";
+
+const categoryIconPaths = {
+  software: (
+    <>
+      <rect x="3" y="4" width="18" height="13" rx="2" />
+      <path d="M8 21h8M12 17v4M8 9l-2 2 2 2m4 0 2-2-2-2" />
+    </>
+  ),
+  brand: (
+    <>
+      <path d="M12 3a9 9 0 1 0 0 18h1.2a2 2 0 0 0 1.5-3.3 1.8 1.8 0 0 1 1.4-3h.9A4 4 0 0 0 21 10.6 8.5 8.5 0 0 0 12 3Z" />
+      <circle cx="7.5" cy="11" r=".8" />
+      <circle cx="10" cy="7.5" r=".8" />
+      <circle cx="15" cy="8" r=".8" />
+    </>
+  ),
+  growth: (
+    <>
+      <path d="M3 10v4h4l11 5V5L7 10H3Z" />
+      <path d="m7 14 2 6h4l-2.2-4.7M21 9a5 5 0 0 1 0 6" />
+    </>
+  ),
+} satisfies Record<ServiceCategoryId, ReactNode>;
 
 export function ServiceHub() {
   return (
@@ -27,7 +52,12 @@ export function ServiceHub() {
               key={category.id}
             >
               <span className="category-card__eyebrow">
-                <span>0{index + 1}</span>
+                <span className="category-card__index">
+                  <span>0{index + 1}</span>
+                  <span aria-hidden="true" className="category-card__icon">
+                    <svg viewBox="0 0 24 24">{categoryIconPaths[category.id]}</svg>
+                  </span>
+                </span>
                 <span>{String(category.services.length).padStart(2, "0")} SERVICES</span>
               </span>
               <span className="category-card__content">

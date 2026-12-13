@@ -6,10 +6,12 @@ import { browser } from "react-dom";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   clearProjectDraft,
+  createEmptyProjectDraft,
   getLegacyProjectDraftKeys,
   getProjectDraftKey,
   readProjectDraft,
   writeProjectDraft,
+  type ProjectDraft,
   type ProjectMessage,
 } from "@/lib/project-draft";
 import {
@@ -24,13 +26,6 @@ type ConsultationScreenProps = {
   packageOption: SelectableOffer;
 };
 
-const suggestedPrompts = [
-  "What is it for, and who will use it?",
-  "What should it do? Any key pages or modules?",
-  "Any integrations, assets or design references?",
-  "What timing or other requirements matter?",
-];
-
 export function ConsultationScreen({
   service,
   packageOption,
@@ -41,15 +36,18 @@ export function ConsultationScreen({
     service.legacyIds,
     "legacyIds" in packageOption ? packageOption.legacyIds : undefined,
   );
-  const [initialDraft] = useState(() => {
+  const [initialDraft] = useState<{
+    draft: ProjectDraft;
+    error: string | null;
+  }>(() => {
     try {
       return {
-        messages: readProjectDraft(storageKey, legacyStorageKeys).messages,
+        draft: readProjectDraft(storageKey, legacyStorageKeys),
         error: null,
       };
     } catch (error) {
       return {
-        messages: [],
+        draft: createEmptyProjectDraft(service.id, packageOption.id),
         error:
           error instanceof Error
             ? error.message
@@ -57,7 +55,7 @@ export function ConsultationScreen({
       };
     }
   });
-  const [messages, setMessages] = useState<ProjectMessage[]>(initialDraft.messages);
+  const [draft, setDraft] = useState<ProjectDraft>(initialDraft.draft);
   const [input, setInput] = useState("");
   const [storageError, setStorageError] = useState<string | null>(
     initialDraft.error,
@@ -70,7 +68,7 @@ export function ConsultationScreen({
     if (conversation) {
       conversation.scrollTop = conversation.scrollHeight;
     }
-  }, [messages]);
+  }, [draft.messages]);
 
   function handleSaveMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -80,20 +78,23 @@ export function ConsultationScreen({
     }
 
     const now = Date.now();
-    const nextMessages = [
-      ...messages,
+    const nextMessages: ProjectMessage[] = [
+      ...draft.messages,
       {
-        id: `${now}-${messages.length}`,
+        id: `${now}-${draft.messages.length}`,
         text,
         createdAt: now,
       },
     ];
-    setMessages(nextMessages);
+    const nextDraft = { ...draft, messages: nextMessages };
+    setDraft(nextDraft);
     setInput("");
-    setStatusMessage("Note saved in this browser session. It was not sent to WiZrd AI.");
+    setStatusMessage(
+      "Note saved in this browser session. It was not sent to WiZrd AI.",
+    );
 
     try {
-      writeProjectDraft(storageKey, { messages: nextMessages });
+      writeProjectDraft(storageKey, nextDraft);
       setStorageError(null);
     } catch (error) {
       setStorageError(
@@ -105,7 +106,8 @@ export function ConsultationScreen({
   }
 
   function handleClearConversation() {
-    setMessages([]);
+    const nextDraft = createEmptyProjectDraft(service.id, packageOption.id);
+    setDraft(nextDraft);
     setStatusMessage("Local consultation notes cleared.");
 
     try {
@@ -175,7 +177,7 @@ export function ConsultationScreen({
             ref={conversationRef}
             role="log"
           >
-            {messages.length === 0 ? (
+            {draft.messages.length === 0 ? (
               <div className="conversation-empty">
                 <span className="conversation-empty__signal" aria-hidden="true">
                   ✦
@@ -186,7 +188,7 @@ export function ConsultationScreen({
                 </span>
               </div>
             ) : (
-              messages.map((message, index) => (
+              draft.messages.map((message, index) => (
                 <article className="conversation-note" key={message.id}>
                   <p>
                     YOUR NOTE <span>/{String(index + 1).padStart(2, "0")}</span>
@@ -195,22 +197,6 @@ export function ConsultationScreen({
                 </article>
               ))
             )}
-          </div>
-
-          <div className="consultation-prompts" aria-label="Ideas to consider">
-            {suggestedPrompts.map((prompt) => (
-              <button
-                key={prompt}
-                onClick={() =>
-                  setInput((current) =>
-                    current.trim() ? `${current.trim()}\n${prompt} ` : `${prompt} `,
-                  )
-                }
-                type="button"
-              >
-                {prompt}
-              </button>
-            ))}
           </div>
 
           <form className="message-composer" onSubmit={handleSaveMessage}>
@@ -231,7 +217,7 @@ export function ConsultationScreen({
               disabled={!input.trim()}
               type="submit"
             >
-              Save note <span aria-hidden="true">↑</span>
+              Send <span aria-hidden="true">↑</span>
             </button>
           </form>
 

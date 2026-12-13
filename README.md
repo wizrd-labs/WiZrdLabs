@@ -20,6 +20,17 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Supabase authentication
+
+Copy `.env.example` to `.env.local` and set `NEXT_PUBLIC_SUPABASE_URL` and
+`NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from the Supabase project settings. Keep
+`.env.local` private; never place a service-role key in the frontend.
+
+The customer authentication flow expects email/password sign-in with email
+confirmation disabled so signup returns an authenticated session. Supabase
+Auth settings are managed separately from this application. The account page
+reads and updates only the signed-in customer's RLS-protected profile.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
