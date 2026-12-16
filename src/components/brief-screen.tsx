@@ -1,22 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { use } from "react";
 import { browser } from "react-dom";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  clearProjectDraft,
   createEmptyProjectDraft,
   getLegacyProjectDraftKeys,
   getProjectDraftKey,
   readProjectDraft,
-  writeProjectDraft,
-  type ProjectDraft,
 } from "@/lib/project-draft";
-import { getConsultationQuestions } from "@/data/consultation-questions";
+import { useProjectAutosave } from "@/lib/use-project-autosave";
+import {
+  getConsultationQuestions,
+} from "@/data/consultation-questions";
 import { getServiceProfile } from "@/data/service-profiles";
 import {
-  createConfirmationHref,
   createConsultationHref,
   formatPrice,
   type SelectableOffer,
@@ -26,58 +26,66 @@ import {
 type BriefScreenProps = {
   service: ServiceOption;
   packageOption: SelectableOffer;
+  projectId: string;
+  initialContext: import("@/lib/supabase/database.types").Json | null;
 };
 
-export function BriefScreen({ service, packageOption }: BriefScreenProps) {
-  use(browser("The project brief is based on notes in this browser session."));
+export function BriefScreen({
+  service,
+  packageOption,
+  projectId,
+  initialContext,
+}: BriefScreenProps) {
+  use(browser("Loading your saved brief…"));
   const storageKey = getProjectDraftKey(service.id, packageOption.id);
   const legacyStorageKeys = getLegacyProjectDraftKeys(
     service.legacyIds,
     "legacyIds" in packageOption ? packageOption.legacyIds : undefined,
   );
-  const [initialDraft] = useState<{
-    draft: ProjectDraft;
-    error: string | null;
-  }>(() => {
-    try {
-      return {
-        draft: readProjectDraft(storageKey, legacyStorageKeys),
-        error: null,
-      };
-    } catch (error) {
-      return {
-        draft: createEmptyProjectDraft(service.id, packageOption.id),
-        error:
-          error instanceof Error
-            ? error.message
-            : "The local project draft could not be read.",
-      };
-    }
-  });
-  const router = useRouter();
-  const [draft, setDraft] = useState<ProjectDraft>(initialDraft.draft);
-  const [accepted, setAccepted] = useState(Boolean(initialDraft.draft.acceptedAt));
-  const [storageError, setStorageError] = useState<string | null>(
-    initialDraft.error,
+  const [initialDraft] = useState(() =>
+    (() => {
+      try {
+        return readProjectDraft(storageKey, legacyStorageKeys);
+      } catch {
+        return createEmptyProjectDraft(service.id, packageOption.id);
+      }
+    })(),
   );
+  const {
+    draft,
+    setDraft,
+    saveState,
+    saveError,
+    savedAt,
+    hasUnsavedChanges,
+    retrySave,
+    reloadSavedVersion,
+  } = useProjectAutosave({
+    projectId,
+    initialContext,
+    fallbackDraft: initialDraft,
+  });
+  const [accepted, setAccepted] = useState(Boolean(draft.acceptedAt));
+  const legacyDraftCleared = useRef(false);
 
-  function handleAcceptDraft() {
-    if (!accepted) {
+  useEffect(() => {
+    if (saveState !== "saved" || !savedAt || legacyDraftCleared.current) {
       return;
     }
-    const acceptedDraft = { ...draft, acceptedAt: Date.now() };
     try {
-      writeProjectDraft(storageKey, acceptedDraft);
-      setDraft(acceptedDraft);
-      setStorageError(null);
-      router.push(createConfirmationHref(service.id, packageOption.id));
-    } catch (error) {
-      setStorageError(
-        error instanceof Error
-          ? error.message
-          : "Your review could not be saved in this browser session.",
-      );
+      clearProjectDraft(storageKey, legacyStorageKeys);
+      legacyDraftCleared.current = true;
+    } catch {
+      // The server-confirmed project remains authoritative if local cleanup fails.
     }
+  }, [legacyStorageKeys, saveState, savedAt, storageKey]);
+
+  function handleAcceptDraft() {
+    if (!accepted) return;
+    setDraft((current) => ({
+      ...current,
+      acceptedAt: current.acceptedAt ?? Date.now(),
+    }));
   }
 
   function handleBriefEdit(sectionId: string, value: string) {
@@ -88,16 +96,6 @@ export function BriefScreen({ service, packageOption }: BriefScreenProps) {
     };
     setDraft(nextDraft);
     setAccepted(false);
-    try {
-      writeProjectDraft(storageKey, nextDraft);
-      setStorageError(null);
-    } catch (error) {
-      setStorageError(
-        error instanceof Error
-          ? error.message
-          : "The edited brief could not be saved locally.",
-      );
-    }
   }
 
   return (
@@ -109,7 +107,7 @@ export function BriefScreen({ service, packageOption }: BriefScreenProps) {
         </div>
         <Link
           className="portal-button portal-button--quiet"
-          href={createConsultationHref(service.id, packageOption.id)}
+          href={createConsultationHref(service.id, packageOption.id, projectId)}
         >
           Request changes
         </Link>
@@ -262,7 +260,16 @@ export function BriefScreen({ service, packageOption }: BriefScreenProps) {
         <label className="brief-acceptance">
           <input
             checked={accepted}
-            onChange={(event) => setAccepted(event.target.checked)}
+            onChange={(event) => {
+              const nextAccepted = event.target.checked;
+              setAccepted(nextAccepted);
+              if (!nextAccepted && draft.acceptedAt) {
+                setDraft((current) => ({
+                  ...current,
+                  acceptedAt: undefined,
+                }));
+              }
+            }}
             type="checkbox"
           />
           <span>
@@ -271,18 +278,50 @@ export function BriefScreen({ service, packageOption }: BriefScreenProps) {
           </span>
         </label>
         <div className="brief-actions__bottom">
-          <p className={storageError ? "inline-error" : ""} role="status">
-            {storageError ??
-              "Accepting records your review in this browser only. It does not submit a request."}
+          <p
+            className={saveState === "failed" ? "inline-error" : ""}
+            role={saveState === "failed" ? "alert" : "status"}
+          >
+            {saveState === "saving"
+                ? "Saving your brief…"
+                : saveState === "failed"
+                  ? saveError
+                  : savedAt
+                    ? `Saved ${new Intl.DateTimeFormat(undefined, {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      }).format(new Date(savedAt))}. An accepted brief is not a formal project submission.`
+                    : hasUnsavedChanges
+                      ? "Your local changes are waiting to be saved."
+                      : "Your consultation is saved. Final scope, pricing, and delivery terms still require confirmation."}
           </p>
           <button
             className="portal-button portal-button--primary"
-            disabled={!accepted || Boolean(storageError)}
+            disabled={!accepted || Boolean(draft.acceptedAt)}
             onClick={handleAcceptDraft}
             type="button"
           >
-            Accept draft <span aria-hidden="true">→</span>
+            {draft.acceptedAt ? "Brief review recorded" : "Record brief review"}{" "}
+            <span aria-hidden="true">→</span>
           </button>
+          {saveState === "failed" ? (
+            <div className="consultation-save-actions">
+              <button
+                className="text-button"
+                onClick={retrySave}
+                type="button"
+              >
+                Retry save
+              </button>
+              <button
+                className="text-button"
+                onClick={() => void reloadSavedVersion()}
+                type="button"
+              >
+                Reload saved version
+              </button>
+            </div>
+          ) : null}
         </div>
       </div>
     </section>
@@ -300,12 +339,14 @@ function EditableBriefField({
   label,
   value,
   onChange,
+  disabled = false,
   rows = 3,
 }: {
   id: string;
   label: string;
   value: string;
   onChange: (sectionId: string, value: string) => void;
+  disabled?: boolean;
   rows?: number;
 }) {
   return (
@@ -313,6 +354,7 @@ function EditableBriefField({
       <span>{label}</span>
       <textarea
         id={id}
+        disabled={disabled}
         onChange={(event) => onChange(id, event.target.value)}
         rows={rows}
         value={value}

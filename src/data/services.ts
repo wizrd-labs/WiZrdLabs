@@ -124,32 +124,43 @@ export function getPackage(
 export function createConsultationHref(
   serviceId: string,
   packageId: string,
+  projectId?: string,
 ): string {
   const query = new URLSearchParams({
     service: serviceId,
     package: packageId,
   });
+  if (projectId) {
+    query.set("project", projectId);
+  }
 
   return `/consultation?${query.toString()}`;
 }
 
-export function createBriefHref(serviceId: string, packageId: string): string {
+export function createBriefHref(
+  serviceId: string,
+  packageId: string,
+  projectId?: string,
+): string {
   const query = new URLSearchParams({
     service: serviceId,
     package: packageId,
   });
+  if (projectId) {
+    query.set("project", projectId);
+  }
 
   return `/brief?${query.toString()}`;
 }
 
 export function createConfirmationHref(
-  serviceId: string,
-  packageId: string,
+  projectId: string,
+  draftCleanupPending = false,
 ): string {
-  const query = new URLSearchParams({
-    service: serviceId,
-    package: packageId,
-  });
+  const query = new URLSearchParams({ project: projectId });
+  if (draftCleanupPending) {
+    query.set("draftCleanup", "1");
+  }
 
   return `/confirmation?${query.toString()}`;
 }

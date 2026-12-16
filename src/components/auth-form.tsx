@@ -189,8 +189,8 @@ export function AuthForm({ mode, returnTo }: AuthFormProps) {
         {alternateLabel}
       </Link>
       <p className="auth-screen__note">
-        Service browsing remains available without signing in. Consultations
-        and project intake are not yet connected to a persistent service.
+        Sign in or create an account to continue your selected consultation.
+        Your service selection and saved draft are preserved.
       </p>
     </section>
   );

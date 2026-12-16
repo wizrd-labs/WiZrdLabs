@@ -248,7 +248,7 @@ export function PortalMenu() {
               href="/#about"
               onClick={closeMenu}
             >
-              <span>About</span>
+              <span>How we work</span>
               <span aria-hidden="true" className="portal-menu__arrow">
                 ↗
               </span>

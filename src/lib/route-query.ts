@@ -12,6 +12,9 @@ export type RouteSearchParams = Promise<
   Record<string, string | string[] | undefined>
 >;
 
+const projectIdPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function getSingleQueryValue(
   value: string | string[] | undefined,
 ): string | null {
@@ -57,6 +60,27 @@ export function getSafeReturnTo(value: unknown): string {
     return "/terms";
   }
 
+  const projectValues = searchParams.getAll("project");
+  const cleanupValues = searchParams.getAll("draftCleanup");
+  const projectOnly = keys.length === 1 && keys[0] === "project";
+  const projectWithCleanup =
+    keys.length === 2 &&
+    keys.includes("project") &&
+    keys.includes("draftCleanup") &&
+    cleanupValues.length === 1 &&
+    cleanupValues[0] === "1";
+  if (
+    pathname === "/confirmation" &&
+    (projectOnly || projectWithCleanup) &&
+    projectValues.length === 1 &&
+    projectIdPattern.test(projectValues[0])
+  ) {
+    return createConfirmationHref(
+      projectValues[0].toLowerCase(),
+      projectWithCleanup,
+    );
+  }
+
   const categoryMatch = pathname.match(/^\/services\/([^/]+)$/);
   if (categoryMatch && keys.length === 0) {
     const category = getServiceCategory(categoryMatch[1]);
@@ -65,6 +89,8 @@ export function getSafeReturnTo(value: unknown): string {
 
   const serviceValues = searchParams.getAll("service");
   const packageValues = searchParams.getAll("package");
+  const consultationProjectValues = searchParams.getAll("project");
+  const hasConsultationProject = consultationProjectValues.length === 1;
   if (
     pathname === "/packages" &&
     keys.length === 1 &&
@@ -76,10 +102,18 @@ export function getSafeReturnTo(value: unknown): string {
   }
 
   if (
-    keys.length !== 2 ||
+    (keys.length !== 2 && keys.length !== 3) ||
     serviceValues.length !== 1 ||
     packageValues.length !== 1 ||
-    !keys.every((key) => key === "service" || key === "package")
+    !keys.every(
+      (key) =>
+        key === "service" ||
+        key === "package" ||
+        (key === "project" &&
+          (pathname === "/consultation" || pathname === "/brief") &&
+          hasConsultationProject &&
+          projectIdPattern.test(consultationProjectValues[0])),
+    )
   ) {
     return "/";
   }
@@ -94,11 +128,21 @@ export function getSafeReturnTo(value: unknown): string {
 
   switch (pathname) {
     case "/consultation":
-      return createConsultationHref(service.id, packageOption.id);
+      return createConsultationHref(
+        service.id,
+        packageOption.id,
+        hasConsultationProject
+          ? consultationProjectValues[0].toLowerCase()
+          : undefined,
+      );
     case "/brief":
-      return createBriefHref(service.id, packageOption.id);
-    case "/confirmation":
-      return createConfirmationHref(service.id, packageOption.id);
+      return createBriefHref(
+        service.id,
+        packageOption.id,
+        hasConsultationProject
+          ? consultationProjectValues[0].toLowerCase()
+          : undefined,
+      );
     default:
       return "/";
   }

@@ -8,6 +8,8 @@ type PortalFrameProps = {
   backLabel?: string;
   stepLabel?: string;
   showTagline?: boolean;
+  readingMode?: boolean;
+  hideWallpaper?: boolean;
 };
 
 export function PortalFrame({
@@ -16,9 +18,13 @@ export function PortalFrame({
   backLabel = "Back",
   stepLabel,
   showTagline = false,
+  readingMode = false,
+  hideWallpaper = false,
 }: PortalFrameProps) {
   return (
-    <div className="portal-frame">
+    <div
+      className={`portal-frame${readingMode ? " portal-frame--reading" : ""}${hideWallpaper ? " portal-frame--no-wallpaper" : ""}`}
+    >
       <header className="portal-header">
         <div className="portal-header__identity">
           {backHref ? (

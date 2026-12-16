@@ -42,6 +42,9 @@ export function ServiceHub() {
             WiZrd Labs brings software, branding, and marketing together to help
             businesses build a stronger digital presence.
           </p>
+          <Link className="spectrum-link" href="/#about">
+            <span className="spectrum-link__label">How we work</span>
+          </Link>
         </div>
 
         <div className="category-cards">

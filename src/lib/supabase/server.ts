@@ -21,16 +21,15 @@ export async function createClient() {
         },
         setAll(cookiesToSet) {
           try {
-            cookiesToSet.forEach(({ name, value, options }) => {
-              cookieStore.set(name, value, options);
-            });
-          } catch {
-            console.error(
-              "Supabase auth cookies could not be updated during server rendering; src/proxy.ts is responsible for refreshing them.",
+            cookiesToSet.forEach(({ name, value, options }) =>
+              cookieStore.set(name, value, options)
             );
+          } catch {
+            // Called from a server component during render; safe to ignore
+            // if middleware handles refreshing user sessions.
           }
         },
       },
-    },
+    }
   );
 }

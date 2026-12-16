@@ -161,11 +161,20 @@ export function ServiceCategoryScreen({
             <h1 id="category-title">{category.name}</h1>
           </div>
           <p>{category.description}</p>
+          <Link
+            className="spectrum-link"
+            href={`/services/${category.id}/how-it-helps`}
+          >
+            <span className="spectrum-link__label">
+              How it helps your business
+            </span>
+          </Link>
         </header>
 
         <ul
           aria-label={`${category.name} services`}
           className={`service-grid service-grid--detail service-grid--${category.id}`}
+          id="service-list"
         >
           {category.services.map((service) => {
             const query = new URLSearchParams({ service: service.id });

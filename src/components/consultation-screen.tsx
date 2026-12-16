@@ -3,65 +3,219 @@
 import Link from "next/link";
 import { use } from "react";
 import { browser } from "react-dom";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  clearConsultationCreationKey,
   clearProjectDraft,
   createEmptyProjectDraft,
+  getConsultationCreationKey,
   getLegacyProjectDraftKeys,
   getProjectDraftKey,
   readProjectDraft,
-  writeProjectDraft,
   type ProjectDraft,
   type ProjectMessage,
 } from "@/lib/project-draft";
+import { useProjectAutosave } from "@/lib/use-project-autosave";
+import { createConsultationProject } from "@/lib/consultation-entry";
 import {
   createBriefHref,
+  createConsultationHref,
   formatPrice,
   type ServiceOption,
   type SelectableOffer,
 } from "@/data/services";
+import { createAuthHref } from "@/lib/auth-routes";
+import type { Json } from "@/lib/supabase/database.types";
 
 type ConsultationScreenProps = {
   service: ServiceOption;
   packageOption: SelectableOffer;
+  projectId: string | null;
+  initialContext: Json | null;
 };
 
 export function ConsultationScreen({
   service,
   packageOption,
+  projectId,
+  initialContext,
 }: ConsultationScreenProps) {
-  use(browser("Consultation notes are read from this browser session."));
+  use(browser("Loading your saved consultation…"));
   const storageKey = getProjectDraftKey(service.id, packageOption.id);
   const legacyStorageKeys = getLegacyProjectDraftKeys(
     service.legacyIds,
     "legacyIds" in packageOption ? packageOption.legacyIds : undefined,
   );
-  const [initialDraft] = useState<{
-    draft: ProjectDraft;
-    error: string | null;
-  }>(() => {
-    try {
-      return {
-        draft: readProjectDraft(storageKey, legacyStorageKeys),
-        error: null,
-      };
-    } catch (error) {
-      return {
-        draft: createEmptyProjectDraft(service.id, packageOption.id),
-        error:
+  const [initialDraft] = useState(() =>
+    (() => {
+      try {
+        return readProjectDraft(storageKey, legacyStorageKeys);
+      } catch {
+        return createEmptyProjectDraft(service.id, packageOption.id);
+      }
+    })(),
+  );
+  if (!projectId) {
+    return (
+      <ConsultationEntry
+        packageOption={packageOption}
+        service={service}
+        storageKey={storageKey}
+      />
+    );
+  }
+
+  return (
+    <ConsultationEditor
+      fallbackDraft={initialDraft}
+      initialContext={initialContext}
+      packageOption={packageOption}
+      projectId={projectId}
+      service={service}
+      storageKey={storageKey}
+      legacyStorageKeys={legacyStorageKeys}
+    />
+  );
+}
+
+function ConsultationEntry({
+  packageOption,
+  service,
+  storageKey,
+}: {
+  packageOption: SelectableOffer;
+  service: ServiceOption;
+  storageKey: string;
+}) {
+  const router = useRouter();
+  const [message, setMessage] = useState("Creating your saved consultation…");
+  const [retry, setRetry] = useState(0);
+  const inFlight = useRef(false);
+
+  useEffect(() => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+
+    async function createConsultation() {
+      try {
+        const idempotencyKey = getConsultationCreationKey(storageKey);
+        const result = await createConsultationProject(
+          service,
+          packageOption,
+          idempotencyKey,
+        );
+        if (result.status === "unauthenticated") {
+          router.push(
+            createAuthHref(
+              "/login",
+              createConsultationHref(service.id, packageOption.id),
+            ),
+          );
+          return;
+        }
+        if (result.status === "failed") {
+          throw new Error(result.message);
+        }
+
+        router.replace(
+          createConsultationHref(
+            service.id,
+            packageOption.id,
+            result.projectId,
+          ),
+        );
+      } catch (error) {
+        setMessage(
           error instanceof Error
             ? error.message
-            : "The local project draft could not be read.",
-      };
+            : "The consultation could not be confirmed. Retry safely.",
+        );
+        inFlight.current = false;
+      }
     }
-  });
-  const [draft, setDraft] = useState<ProjectDraft>(initialDraft.draft);
-  const [input, setInput] = useState("");
-  const [storageError, setStorageError] = useState<string | null>(
-    initialDraft.error,
+
+    void createConsultation();
+  }, [packageOption, retry, router, service, storageKey]);
+
+  return (
+    <section className="consultation-screen" aria-labelledby="consultation-title">
+      <p className="screen-eyebrow">04 / SAVED CONSULTATION</p>
+      <h1 id="consultation-title">Preparing your consultation.</h1>
+      <p className="consultation-disclaimer" role="status">
+        {message}
+      </p>
+      {message.startsWith("The consultation could not") ? (
+        <button
+          className="portal-button portal-button--primary"
+          onClick={() => setRetry((value) => value + 1)}
+          type="button"
+        >
+          Retry safely
+        </button>
+      ) : null}
+    </section>
   );
+}
+
+function ConsultationEditor({
+  fallbackDraft,
+  initialContext,
+  packageOption,
+  projectId,
+  service,
+  storageKey,
+  legacyStorageKeys,
+}: {
+  fallbackDraft: ProjectDraft;
+  initialContext: Json | null;
+  packageOption: SelectableOffer;
+  projectId: string;
+  service: ServiceOption;
+  storageKey: string;
+  legacyStorageKeys: string[];
+}) {
+  const {
+    draft,
+    setDraft,
+    saveState,
+    saveError,
+    savedAt,
+    retrySave,
+    reloadSavedVersion,
+  } = useProjectAutosave({
+    projectId,
+    initialContext,
+    fallbackDraft,
+  });
+  const [input, setInput] = useState("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const conversationRef = useRef<HTMLDivElement>(null);
+  const legacyDraftCleared = useRef(false);
+
+  useEffect(() => {
+    try {
+      clearConsultationCreationKey(storageKey);
+    } catch {
+      return;
+    }
+  }, [storageKey]);
+
+  useEffect(() => {
+    if (
+      saveState !== "saved" ||
+      !savedAt ||
+      legacyDraftCleared.current
+    ) {
+      return;
+    }
+    try {
+      clearProjectDraft(storageKey, legacyStorageKeys);
+      legacyDraftCleared.current = true;
+    } catch {
+      // The server-confirmed project remains authoritative if local cleanup fails.
+    }
+  }, [legacyStorageKeys, saveState, savedAt, storageKey]);
 
   useEffect(() => {
     const conversation = conversationRef.current;
@@ -78,48 +232,22 @@ export function ConsultationScreen({
     }
 
     const now = Date.now();
-    const nextMessages: ProjectMessage[] = [
-      ...draft.messages,
-      {
-        id: `${now}-${draft.messages.length}`,
-        text,
-        createdAt: now,
-      },
-    ];
-    const nextDraft = { ...draft, messages: nextMessages };
-    setDraft(nextDraft);
+    const message: ProjectMessage = {
+      id: `${now}-${draft.messages.length}`,
+      text,
+      createdAt: now,
+    };
+    setDraft((current) => ({
+      ...current,
+      messages: [...current.messages, message],
+    }));
     setInput("");
-    setStatusMessage(
-      "Note saved in this browser session. It was not sent to WiZrd AI.",
-    );
-
-    try {
-      writeProjectDraft(storageKey, nextDraft);
-      setStorageError(null);
-    } catch (error) {
-      setStorageError(
-        error instanceof Error
-          ? error.message
-          : "This note could not be saved in this browser session.",
-      );
-    }
+    setStatusMessage("Your note is queued for secure project autosave.");
   }
 
   function handleClearConversation() {
-    const nextDraft = createEmptyProjectDraft(service.id, packageOption.id);
-    setDraft(nextDraft);
-    setStatusMessage("Local consultation notes cleared.");
-
-    try {
-      clearProjectDraft(storageKey, legacyStorageKeys);
-      setStorageError(null);
-    } catch (error) {
-      setStorageError(
-        error instanceof Error
-          ? error.message
-          : "The local consultation notes could not be cleared.",
-      );
-    }
+    setDraft((current) => ({ ...current, messages: [] }));
+    setStatusMessage("Consultation notes cleared; the change will be autosaved.");
   }
 
   return (
@@ -131,7 +259,7 @@ export function ConsultationScreen({
         </div>
         <Link
           className="portal-button portal-button--quiet"
-          href={createBriefHref(service.id, packageOption.id)}
+          href={createBriefHref(service.id, packageOption.id, projectId)}
         >
           Review draft <span aria-hidden="true">→</span>
         </Link>
@@ -184,7 +312,7 @@ export function ConsultationScreen({
                 </span>
                 <p>Start with the idea you want to bring to life.</p>
                 <span>
-                  Add details over time. Your notes stay in this browser session.
+                  Add details over time. Your notes are saved to this consultation.
                 </span>
               </div>
             ) : (
@@ -212,20 +340,48 @@ export function ConsultationScreen({
               value={input}
             />
             <button
-              aria-label="Save message locally"
+              aria-label="Add consultation note"
               className="portal-button portal-button--primary"
               disabled={!input.trim()}
               type="submit"
             >
-              Send <span aria-hidden="true">↑</span>
+              Add note <span aria-hidden="true">↑</span>
             </button>
           </form>
 
           <p className="consultation-disclaimer" role="status">
-            {storageError ??
+            {saveState === "saving" ? (
+              "Saving your consultation…"
+            ) : saveState === "failed" ? (
+              saveError ?? "Save failed. Your current edits are preserved on this device."
+            ) : savedAt ? (
+              `Saved ${new Intl.DateTimeFormat(undefined, {
+                dateStyle: "medium",
+                timeStyle: "short",
+              }).format(new Date(savedAt))}. WiZrd AI is not connected; no response is generated.`
+            ) : (
               statusMessage ??
-              "WiZrd AI is not connected. Notes are saved locally and no response is generated or sent."}
+              "Consultation saved. Add notes here; WiZrd AI is not connected and no response is generated."
+            )}
           </p>
+          {saveState === "failed" ? (
+            <div className="consultation-save-actions">
+              <button
+                className="text-button"
+                onClick={retrySave}
+                type="button"
+              >
+                Retry save
+              </button>
+              <button
+                className="text-button"
+                onClick={() => void reloadSavedVersion()}
+                type="button"
+              >
+                Reload saved version
+              </button>
+            </div>
+          ) : null}
         </section>
       </div>
     </section>
