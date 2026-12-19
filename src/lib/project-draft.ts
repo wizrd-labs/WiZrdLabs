@@ -13,12 +13,13 @@ export type ProjectDraft = {
   briefEdits: Record<string, string>;
   acceptedAt?: number;
   idempotencyKey?: string;
+  consultationDraftId?: string;
+  consultationRevision?: number;
 };
 
 const storagePrefix = "wizrd-labs:project-draft:v2";
 const legacyStoragePrefix = "wizrd-labs:project-draft:v1";
 const idempotencyStorageSuffix = ":pending-idempotency-key";
-const consultationCreationKeySuffix = ":consultation-creation-idempotency-key";
 const cleanupReceiptStorageSuffix = ":project-cleanup-receipt";
 const idempotencyKeyPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -46,31 +47,6 @@ function getCleanupReceiptStorageKey(draftKey: string): string {
 
 function isIdempotencyKey(value: unknown): value is string {
   return typeof value === "string" && idempotencyKeyPattern.test(value);
-}
-
-function createIdempotencyKey(): string {
-  const crypto = window.crypto;
-  if (typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID().toLowerCase();
-  }
-  if (typeof crypto.getRandomValues !== "function") {
-    throw new Error("Secure idempotency key generation is unavailable.");
-  }
-
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-
-  return [
-    hex.slice(0, 8),
-    hex.slice(8, 12),
-    hex.slice(12, 16),
-    hex.slice(16, 20),
-    hex.slice(20),
-  ].join("-");
 }
 
 function isProjectCleanupReceipt(value: unknown): value is ProjectCleanupReceipt {
@@ -220,27 +196,6 @@ export function getProjectDraftKey(
   packageId: string,
 ): string {
   return `${storagePrefix}:${serviceId}:${packageId}`;
-}
-
-export function getConsultationCreationKey(draftKey: string): string {
-  const storageKey = `${draftKey}${consultationCreationKeySuffix}`;
-  const stored = window.sessionStorage.getItem(storageKey);
-  if (isIdempotencyKey(stored)) {
-    return stored.toLowerCase();
-  }
-  if (stored !== null) {
-    throw new Error("The consultation retry key is malformed.");
-  }
-
-  const idempotencyKey = createIdempotencyKey();
-  window.sessionStorage.setItem(storageKey, idempotencyKey);
-  return idempotencyKey;
-}
-
-export function clearConsultationCreationKey(draftKey: string): void {
-  window.sessionStorage.removeItem(
-    `${draftKey}${consultationCreationKeySuffix}`,
-  );
 }
 
 export function createEmptyProjectDraft(
@@ -542,6 +497,14 @@ function isProjectDraft(value: unknown): value is ProjectDraft {
   const idempotencyKeyIsValid =
     draft.idempotencyKey === undefined ||
     isIdempotencyKey(draft.idempotencyKey);
+  const consultationDraftIdIsValid =
+    draft.consultationDraftId === undefined ||
+    isIdempotencyKey(draft.consultationDraftId);
+  const consultationRevisionIsValid =
+    draft.consultationRevision === undefined ||
+    (typeof draft.consultationRevision === "number" &&
+      Number.isSafeInteger(draft.consultationRevision) &&
+      draft.consultationRevision >= 0);
 
   const answersAreValid = Object.values(draft.answers).every(
     (answer) => typeof answer === "string",
@@ -554,6 +517,8 @@ function isProjectDraft(value: unknown): value is ProjectDraft {
     messagesAreValid &&
     acceptanceIsValid &&
     idempotencyKeyIsValid &&
+    consultationDraftIdIsValid &&
+    consultationRevisionIsValid &&
     answersAreValid &&
     briefEditsAreValid
   );

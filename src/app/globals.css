@@ -2128,6 +2128,64 @@ input:focus-visible {
   font-size: 0.74rem;
 }
 
+.consultation-chat__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.consultation-chat__actions .text-button {
+  min-height: 34px;
+  padding: 0 8px;
+  font-size: 0.67rem;
+}
+
+.consultation-ai-privacy {
+  margin: 14px 0 0;
+  color: var(--color-muted);
+  font-size: 0.69rem;
+  line-height: 1.45;
+}
+
+.conversation-history {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 7px;
+  overflow-x: auto;
+  padding: 6px 13px;
+  border-bottom: 1px solid var(--color-line);
+  scrollbar-width: thin;
+}
+
+.conversation-history p {
+  flex: 0 0 auto;
+  margin: 0 4px 0 0;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.57rem;
+  letter-spacing: 0.08em;
+}
+
+.conversation-history > span {
+  flex: 0 0 auto;
+  color: var(--color-muted);
+  font-size: 0.68rem;
+}
+
+.conversation-history .text-button {
+  min-height: 30px;
+  flex: 0 0 auto;
+  padding: 0 8px;
+  font-size: 0.65rem;
+}
+
+.conversation-history .text-button[aria-current="true"] {
+  border-color: color-mix(in srgb, var(--color-cyan) 48%, transparent);
+  color: var(--color-cyan);
+}
+
 .text-button {
   min-height: 38px;
   padding: 0 10px;
@@ -2266,6 +2324,64 @@ input:focus-visible {
   white-space: pre-wrap;
 }
 
+.conversation-note--assistant {
+  align-self: flex-start;
+  border-color: color-mix(in srgb, var(--color-violet) 38%, transparent);
+  background:
+    radial-gradient(
+      ellipse at 0% 0%,
+      color-mix(in srgb, var(--color-violet) 12%, transparent),
+      transparent 55%
+    ),
+    rgb(9 12 35 / 78%);
+}
+
+.consultation-ai-typing {
+  align-self: flex-start;
+  margin: 0;
+  color: var(--color-cyan);
+  font-size: 0.75rem;
+  animation: consultation-ai-pulse 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes consultation-ai-pulse {
+  to {
+    opacity: 0.55;
+  }
+}
+
+.consultation-ai-error {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 13px;
+  color: #ffc4cf;
+  font-size: 0.72rem;
+}
+
+.consultation-ai-error .text-button {
+  flex: 0 0 auto;
+}
+
+.consultation-saved-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-line);
+}
+
+.consultation-saved-notes h2 {
+  margin: 0;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.61rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+}
+
 .consultation-prompts {
   display: flex;
   min-height: 40px;
@@ -2367,6 +2483,23 @@ input:focus-visible {
   min-height: 48px;
 }
 
+.consultation-note-composer {
+  margin-top: 8px;
+}
+
+.consultation-note-composer textarea {
+  min-height: 40px;
+  max-height: 72px;
+  padding-top: 9px;
+  padding-bottom: 9px;
+  font-size: 0.8rem;
+}
+
+.consultation-note-composer .portal-button {
+  min-width: 85px;
+  min-height: 40px;
+}
+
 .consultation-disclaimer {
   min-height: 31px;
   flex: 0 0 auto;
@@ -2379,42 +2512,6 @@ input:focus-visible {
 
 .consultation-disclaimer[role="status"] {
   color: var(--color-text-soft);
-}
-
-.consultation-save-actions,
-.submission-project-actions {
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 0 15px 10px;
-}
-
-.saved-consultation {
-  display: grid;
-  width: min(100%, 680px);
-  max-height: min(34vh, 300px);
-  gap: 14px;
-  overflow: auto;
-  padding: 14px;
-  border: 1px solid var(--color-line);
-  border-radius: 6px 12px 6px 12px;
-  background: var(--color-glass);
-}
-
-.saved-consultation h2 {
-  margin: 0 0 7px;
-  color: var(--color-cyan);
-  font-size: 0.8rem;
-}
-
-.saved-consultation p {
-  margin: 5px 0;
-  color: var(--color-text-soft);
-  font-size: 0.76rem;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
 }
 
 .consultation-question-progress {
@@ -2662,6 +2759,60 @@ input:focus-visible {
   color: var(--color-text-soft);
   font-size: 16px;
   line-height: 1.45;
+}
+
+.brief-edit-field input,
+.brief-edit-field select {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid rgb(179 207 255 / 18%);
+  border-radius: 5px 10px 5px 10px;
+  background: rgb(2 7 20 / 70%);
+  color: var(--color-text-soft);
+  font-size: 16px;
+}
+
+.guest-approval-panel {
+  display: grid;
+  gap: 11px;
+}
+
+.guest-approval-panel > p {
+  margin: 0;
+}
+
+.guest-approval-panel form {
+  display: grid;
+  gap: 8px;
+}
+
+.guest-approval-panel details {
+  color: var(--color-text-soft);
+  font-size: 0.72rem;
+}
+
+.guest-approval-panel summary {
+  cursor: pointer;
+}
+
+.guest-approval-panel pre {
+  max-height: 260px;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  color: var(--color-muted);
+  font-size: 0.68rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.guest-approval-panel__auth,
+.guest-approval-panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .brief-actions {

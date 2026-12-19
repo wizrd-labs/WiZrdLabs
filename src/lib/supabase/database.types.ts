@@ -6,6 +6,27 @@ export type Json =
   | { [key: string]: Json | undefined }
   | Json[]
 
+type ConsultationDraftRpcRow = {
+  id: string
+  customer_id: string
+  service_key: string
+  offer_key: string
+  offer_type: string
+  service_name_snapshot: string
+  offer_name_snapshot: string
+  catalogue_version: string
+  selection_snapshot: Json
+  business_context: Json | null
+  business_context_schema_version: number
+  revision: number
+  saved_at: string
+  state: string
+  created_at: string
+  updated_at: string
+  approved_at: string | null
+  approved_revision: number | null
+}
+
 export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
@@ -75,9 +96,57 @@ export type Database = {
           },
         ]
       }
+      ai_conversations: {
+        Row: Record<string, Json | undefined> & { id: string }
+        ComputedFields: never
+        Insert: never
+        Update: never
+        Relationships: []
+      }
+      ai_messages: {
+        Row: Record<string, Json | undefined> & {
+          id: string
+          conversation_id: string
+        }
+        ComputedFields: never
+        Insert: never
+        Update: never
+        Relationships: []
+      }
+      consultation_drafts: {
+        Row: {
+          abandoned_at: string | null
+          approved_at: string | null
+          approved_by: string | null
+          approved_revision: number | null
+          business_context: Json | null
+          business_context_schema_version: number
+          catalogue_version: string
+          created_at: string
+          customer_id: string
+          id: string
+          offer_key: string
+          offer_name_snapshot: string
+          offer_type: string
+          revision: number
+          saved_at: string
+          selection_snapshot: Json
+          service_key: string
+          service_name_snapshot: string
+          start_request_fingerprint: string | null
+          start_request_id: string | null
+          state: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: never
+        Update: never
+        Relationships: []
+      }
       projects: {
         Row: {
           business_context: Json | null
+          business_context_schema_version: number | null
           catalogue_version: string
           created_at: string
           customer_id: string
@@ -90,6 +159,7 @@ export type Database = {
           selection_snapshot: NonNullable<Json>
           service_key: string
           service_name_snapshot: string
+          source_draft_id: string | null
           status: string
           submitted_at: string | null
           updated_at: string
@@ -97,6 +167,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           business_context?: Json | null
+          business_context_schema_version?: number | null
           catalogue_version: string
           created_at?: string
           customer_id: string
@@ -109,12 +180,14 @@ export type Database = {
           selection_snapshot: NonNullable<Json>
           service_key: string
           service_name_snapshot: string
+          source_draft_id?: string | null
           status?: string
           submitted_at?: string | null
           updated_at?: string
         }
         Update: {
           business_context?: Json | null
+          business_context_schema_version?: number | null
           catalogue_version?: string
           created_at?: string
           customer_id?: string
@@ -127,29 +200,68 @@ export type Database = {
           selection_snapshot?: NonNullable<Json>
           service_key?: string
           service_name_snapshot?: string
+          source_draft_id?: string | null
           status?: string
           submitted_at?: string | null
           updated_at?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "projects_source_draft_id_fkey"
+            columns: ["source_draft_id"]
+            isOneToOne: false
+            referencedRelation: "consultation_drafts"
+            referencedColumns: ["id"]
+          },
+        ]
       }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
-      save_project_context: {
+      save_consultation_draft: {
         Args: {
-          p_context: Json
+          p_business_context: Json
+          p_business_context_schema_version: number
+          p_draft_id: string
           p_expected_revision: number
-          p_project_id: string
         }
-        Returns: {
-          outcome: string
-          saved_context: Json | null
-          saved_project_id: string | null
-          saved_updated_at: string | null
-        }[]
+        Returns: Array<{
+          business_context_schema_version: number
+          draft_id: string
+          revision: number
+          saved_at: string
+        }>
+      }
+      server_create_or_resume_consultation_draft: {
+        Args: {
+          p_catalogue_version: string
+          p_customer_id: string
+          p_offer_key: string
+          p_offer_name_snapshot: string
+          p_offer_type: string
+          p_request_id: string | null
+          p_selection_snapshot: Json
+          p_service_key: string
+          p_service_name_snapshot: string
+          p_start_new: boolean
+        }
+        Returns: ConsultationDraftRpcRow[]
+      }
+      submit_consultation_draft: {
+        Args: {
+          p_approved: boolean
+          p_draft_id: string
+          p_expected_revision: number
+        }
+        Returns: Array<{
+          approved_revision: number
+          project_id: string
+          source_draft_id: string
+          status: string
+          submitted_at: string
+        }>
       }
     }
     Enums: {

@@ -9,6 +9,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { ReviewComposer } from "@/components/review-composer";
 import { createClient } from "@/lib/supabase/client";
 import type { Database } from "@/lib/supabase/database.types";
 
@@ -270,8 +271,13 @@ export function AccountProfile({
 
   return (
     <section className="account-screen" aria-labelledby="account-title">
-      <p className="screen-eyebrow">CUSTOMER ACCOUNT / PROFILE</p>
-      <h1 id="account-title">Your profile</h1>
+      <div className="account-screen__heading">
+        <div>
+          <p className="screen-eyebrow">CUSTOMER ACCOUNT / PROFILE</p>
+          <h1 id="account-title">Your profile</h1>
+        </div>
+        <ReviewComposer authorName={profileName} />
+      </div>
 
       <header className="account-profile-header">
         <button

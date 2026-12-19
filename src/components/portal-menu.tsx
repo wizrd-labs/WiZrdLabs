@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { createAuthHref } from "@/lib/auth-routes";
 import { createClient } from "@/lib/supabase/client";
 
-const unavailableLinks = ["Reviews", "Contact / support"] as const;
+const unavailableLinks = ["Contact / support"] as const;
 const socialPlatforms = ["WhatsApp", "Facebook", "Instagram", "TikTok", "X"] as const;
 
 export function PortalMenu() {
@@ -222,6 +222,18 @@ export function PortalMenu() {
               </li>
             </>
           )}
+          <li>
+            <Link
+              className="portal-menu__link portal-menu__link--available"
+              href="/reviews"
+              onClick={closeMenu}
+            >
+              <span>Reviews</span>
+              <span aria-hidden="true" className="portal-menu__arrow">
+                ↗
+              </span>
+            </Link>
+          </li>
           {unavailableLinks.map((label) => (
             <li key={label}>
               <button

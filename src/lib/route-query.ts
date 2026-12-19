@@ -89,8 +89,6 @@ export function getSafeReturnTo(value: unknown): string {
 
   const serviceValues = searchParams.getAll("service");
   const packageValues = searchParams.getAll("package");
-  const consultationProjectValues = searchParams.getAll("project");
-  const hasConsultationProject = consultationProjectValues.length === 1;
   if (
     pathname === "/packages" &&
     keys.length === 1 &&
@@ -102,18 +100,10 @@ export function getSafeReturnTo(value: unknown): string {
   }
 
   if (
-    (keys.length !== 2 && keys.length !== 3) ||
+    keys.length !== 2 ||
     serviceValues.length !== 1 ||
     packageValues.length !== 1 ||
-    !keys.every(
-      (key) =>
-        key === "service" ||
-        key === "package" ||
-        (key === "project" &&
-          (pathname === "/consultation" || pathname === "/brief") &&
-          hasConsultationProject &&
-          projectIdPattern.test(consultationProjectValues[0])),
-    )
+    !keys.every((key) => key === "service" || key === "package")
   ) {
     return "/";
   }
@@ -128,21 +118,9 @@ export function getSafeReturnTo(value: unknown): string {
 
   switch (pathname) {
     case "/consultation":
-      return createConsultationHref(
-        service.id,
-        packageOption.id,
-        hasConsultationProject
-          ? consultationProjectValues[0].toLowerCase()
-          : undefined,
-      );
+      return createConsultationHref(service.id, packageOption.id);
     case "/brief":
-      return createBriefHref(
-        service.id,
-        packageOption.id,
-        hasConsultationProject
-          ? consultationProjectValues[0].toLowerCase()
-          : undefined,
-      );
+      return createBriefHref(service.id, packageOption.id);
     default:
       return "/";
   }

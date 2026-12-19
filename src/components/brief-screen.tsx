@@ -1,91 +1,684 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { use } from "react";
 import { browser } from "react-dom";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createAuthHref } from "@/lib/auth-routes";
+import { createClient } from "@/lib/supabase/client";
 import {
-  clearProjectDraft,
+  createConsultationBusinessContext,
+  parseConsultationBusinessContextV1,
+  validateGuestContact,
+  type ConsultationBusinessContextV1,
+  type GuestContactDetails,
+} from "@/lib/guest-approval";
+import {
   createEmptyProjectDraft,
+  clearProjectDraftWithCleanupReceipt,
   getLegacyProjectDraftKeys,
   getProjectDraftKey,
   readProjectDraft,
+  writeProjectCleanupReceipt,
+  writeProjectDraft,
+  type ProjectDraft,
 } from "@/lib/project-draft";
-import { useProjectAutosave } from "@/lib/use-project-autosave";
 import {
   getConsultationQuestions,
 } from "@/data/consultation-questions";
 import { getServiceProfile } from "@/data/service-profiles";
 import {
+  createBriefHref,
+  createConfirmationHref,
   createConsultationHref,
   formatPrice,
   type SelectableOffer,
   type ServiceOption,
 } from "@/data/services";
+import type { Json } from "@/lib/supabase/database.types";
+
+const maxBusinessContextBytes = 16 * 1024;
+const projectIdPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function createBusinessContext(draft: ProjectDraft): Json {
+  return createConsultationBusinessContext(
+    draft.answers,
+    draft.messages.map((message) => message.text),
+    draft.briefEdits,
+    draft.acceptedAt ? new Date(draft.acceptedAt).toISOString() : null,
+  );
+}
+
+function hasMeaningfulConsultationContent(draft: ProjectDraft): boolean {
+  return (
+    Object.values(draft.answers).some((value) => value.trim().length > 0) ||
+    draft.messages.some((message) => message.text.trim().length > 0) ||
+    Object.values(draft.briefEdits).some((value) => value.trim().length > 0)
+  );
+}
+
+function getRpcErrorCode(error: unknown): string | null {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string"
+  ) {
+    return error.code;
+  }
+  return null;
+}
+
+function getDraftRpcErrorMessage(error: unknown): string {
+  switch (getRpcErrorCode(error)) {
+    case "P0001":
+    case "40001":
+      return "This consultation changed in another session. Reload it and review the latest saved version before approving.";
+    case "P0002":
+      return "This consultation could not be found or is no longer active. Reopen it from your account and try again.";
+    case "42501":
+      return "Your sign-in session could not be verified. Sign in again to approve this consultation.";
+    case "22023":
+      return "Add meaningful details to the consultation brief before approving it.";
+    default:
+      return "We could not confirm approval. Your consultation is preserved; please retry.";
+  }
+}
+
+function stableStringifyJson(value: Json): string {
+  if (value === null) {
+    return "null";
+  }
+  if (typeof value !== "object") {
+    const serialized = JSON.stringify(value);
+    if (serialized === undefined) {
+      throw new Error("The project context could not be serialized.");
+    }
+    return serialized;
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map(stableStringifyJson).join(", ")}]`;
+  }
+
+  const entries = Object.keys(value)
+    .sort()
+    .map((key) => {
+      const nestedValue = value[key];
+      if (nestedValue === undefined) {
+        throw new Error("The project context could not be serialized.");
+      }
+      return `${JSON.stringify(key)}: ${stableStringifyJson(nestedValue)}`;
+    });
+  return `{${entries.join(", ")}}`;
+}
+
+async function readResponseJson(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+function getResponseError(value: unknown): string | null {
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    "error" in value &&
+    typeof value.error === "string"
+  ) {
+    return value.error;
+  }
+  return null;
+}
 
 type BriefScreenProps = {
   service: ServiceOption;
   packageOption: SelectableOffer;
-  projectId: string;
-  initialContext: import("@/lib/supabase/database.types").Json | null;
 };
 
-export function BriefScreen({
-  service,
-  packageOption,
-  projectId,
-  initialContext,
-}: BriefScreenProps) {
-  use(browser("Loading your saved brief…"));
+type SavedConsultationRecovery = {
+  context: ConsultationBusinessContextV1;
+  revision: number;
+  state: string;
+};
+
+export function BriefScreen({ service, packageOption }: BriefScreenProps) {
+  use(browser("The project brief is based on notes in this browser session."));
   const storageKey = getProjectDraftKey(service.id, packageOption.id);
   const legacyStorageKeys = getLegacyProjectDraftKeys(
     service.legacyIds,
     "legacyIds" in packageOption ? packageOption.legacyIds : undefined,
   );
-  const [initialDraft] = useState(() =>
-    (() => {
-      try {
-        return readProjectDraft(storageKey, legacyStorageKeys);
-      } catch {
-        return createEmptyProjectDraft(service.id, packageOption.id);
-      }
-    })(),
-  );
-  const {
-    draft,
-    setDraft,
-    saveState,
-    saveError,
-    savedAt,
-    hasUnsavedChanges,
-    retrySave,
-    reloadSavedVersion,
-  } = useProjectAutosave({
-    projectId,
-    initialContext,
-    fallbackDraft: initialDraft,
+  const [initialDraft] = useState<{
+    draft: ProjectDraft;
+    error: string | null;
+  }>(() => {
+    try {
+      return {
+        draft: readProjectDraft(storageKey, legacyStorageKeys),
+        error: null,
+      };
+    } catch (error) {
+      return {
+        draft: createEmptyProjectDraft(service.id, packageOption.id),
+        error:
+          error instanceof Error
+            ? error.message
+            : "The local project draft could not be read.",
+      };
+    }
   });
-  const [accepted, setAccepted] = useState(Boolean(draft.acceptedAt));
-  const legacyDraftCleared = useRef(false);
+  const router = useRouter();
+  const [draft, setDraft] = useState<ProjectDraft>(initialDraft.draft);
+  const [accepted, setAccepted] = useState(Boolean(initialDraft.draft.acceptedAt));
+  const [storageError, setStorageError] = useState<string | null>(
+    initialDraft.error,
+  );
+  const [submissionMessage, setSubmissionMessage] = useState<string | null>(
+    null,
+  );
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [needsReload, setNeedsReload] = useState(false);
+  const [authRecoveryRequired, setAuthRecoveryRequired] = useState(false);
+  const [savedRecovery, setSavedRecovery] =
+    useState<SavedConsultationRecovery | null>(null);
+  const [guestApprovalOpen, setGuestApprovalOpen] = useState(false);
+  const [guestContactError, setGuestContactError] = useState<string | null>(
+    null,
+  );
+  const [guestContactNotice, setGuestContactNotice] = useState<string | null>(
+    null,
+  );
+  const [guestContact, setGuestContact] = useState<GuestContactDetails>({
+    fullName: "",
+    email: "",
+    phone: "",
+    preferredContactMethod: "email",
+    permissionToContact: false,
+  });
+  const submissionInProgress = useRef(false);
 
-  useEffect(() => {
-    if (saveState !== "saved" || !savedAt || legacyDraftCleared.current) {
+  async function handleAcceptDraft() {
+    if (!accepted || submissionInProgress.current) {
       return;
     }
-    try {
-      clearProjectDraft(storageKey, legacyStorageKeys);
-      legacyDraftCleared.current = true;
-    } catch {
-      // The server-confirmed project remains authoritative if local cleanup fails.
-    }
-  }, [legacyStorageKeys, saveState, savedAt, storageKey]);
 
-  function handleAcceptDraft() {
-    if (!accepted) return;
-    setDraft((current) => ({
-      ...current,
-      acceptedAt: current.acceptedAt ?? Date.now(),
-    }));
+    submissionInProgress.current = true;
+    setIsSubmitting(true);
+    try {
+      const supabase = createClient();
+      if (!supabase) {
+        setSubmissionMessage(
+          "The approval service is unavailable. Please try again later.",
+        );
+        return;
+      }
+
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+      if (authError) {
+        setSubmissionMessage(
+          "Your sign-in could not be verified. Please refresh and try again.",
+        );
+        setAuthRecoveryRequired(true);
+        return;
+      }
+      if (!user) {
+        setGuestApprovalOpen(true);
+        setSubmissionMessage(null);
+        return;
+      }
+
+      const approvalRequestKey =
+        draft.idempotencyKey ?? window.crypto.randomUUID();
+      let acceptedDraft: ProjectDraft = {
+        ...draft,
+        acceptedAt: draft.acceptedAt ?? Date.now(),
+        idempotencyKey: approvalRequestKey,
+      };
+      const businessContext = createBusinessContext(acceptedDraft);
+
+      if (!hasMeaningfulConsultationContent(acceptedDraft)) {
+        setSubmissionMessage(
+          "Add meaningful business details, project notes, or brief edits before approving.",
+        );
+        return;
+      }
+
+      try {
+        writeProjectDraft(storageKey, acceptedDraft);
+      } catch (error) {
+        setStorageError(
+          error instanceof Error
+            ? error.message
+            : "Your review could not be saved in this browser session.",
+        );
+        return;
+      }
+      setDraft(acceptedDraft);
+      setStorageError(null);
+      setSubmissionMessage(null);
+      setNeedsReload(false);
+      setAuthRecoveryRequired(false);
+
+      if (
+        new TextEncoder().encode(stableStringifyJson(businessContext))
+          .byteLength > maxBusinessContextBytes
+      ) {
+        setSubmissionMessage(
+          "Your consultation brief is too large to save. Reduce the amount of information and try again.",
+        );
+        return;
+      }
+
+      let consultationDraftId = acceptedDraft.consultationDraftId;
+      let expectedRevision = acceptedDraft.consultationRevision;
+      const hasKnownRevision = expectedRevision !== undefined;
+      if (!consultationDraftId) {
+        const response = await fetch("/api/consultation-drafts", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            serviceId: service.id,
+            offerId: packageOption.id,
+            offerType: packageOption.kind,
+          }),
+        });
+        const responseBody = await readResponseJson(response);
+        if (response.status === 401) {
+          router.push(
+            createAuthHref(
+              "/login",
+              createBriefHref(service.id, packageOption.id),
+            ),
+          );
+          return;
+        }
+        if (!response.ok) {
+          setSubmissionMessage(
+            getResponseError(responseBody) ??
+              "The consultation draft could not be opened. Please retry.",
+          );
+          return;
+        }
+        if (
+          typeof responseBody !== "object" ||
+          responseBody === null ||
+          !("draft" in responseBody) ||
+          typeof responseBody.draft !== "object" ||
+          responseBody.draft === null ||
+          !("id" in responseBody.draft) ||
+          typeof responseBody.draft.id !== "string" ||
+          !projectIdPattern.test(responseBody.draft.id) ||
+          !("revision" in responseBody.draft) ||
+          typeof responseBody.draft.revision !== "number" ||
+          !Number.isSafeInteger(responseBody.draft.revision) ||
+          responseBody.draft.revision < 0
+        ) {
+          setSubmissionMessage(
+            "The consultation draft response could not be verified. Please retry.",
+          );
+          return;
+        }
+        consultationDraftId = responseBody.draft.id;
+        expectedRevision = responseBody.draft.revision;
+        acceptedDraft = {
+          ...acceptedDraft,
+          consultationDraftId,
+        };
+        try {
+          writeProjectDraft(storageKey, acceptedDraft);
+          setDraft(acceptedDraft);
+        } catch (error) {
+          setStorageError(
+            error instanceof Error
+              ? error.message
+              : "The consultation draft ID could not be saved in this browser session.",
+          );
+          return;
+        }
+      }
+
+      const { data: remoteDraft, error: readError } = await supabase
+        .from("consultation_drafts")
+        .select(
+          "id, revision, state, business_context, approved_revision",
+        )
+        .eq("id", consultationDraftId)
+        .maybeSingle();
+      if (readError || !remoteDraft) {
+        setSubmissionMessage(
+          "The saved consultation could not be verified with your account. Please retry.",
+        );
+        return;
+      }
+
+      if (!Number.isSafeInteger(remoteDraft.revision) || remoteDraft.revision < 0) {
+        setSubmissionMessage(
+          "The saved consultation revision is invalid. Reload the page before retrying.",
+        );
+        setNeedsReload(true);
+        return;
+      }
+
+      const sameContext =
+        remoteDraft.business_context !== null &&
+        stableStringifyJson(remoteDraft.business_context) ===
+          stableStringifyJson(businessContext);
+      let approvedRevision: number;
+
+      if (remoteDraft.state === "converted") {
+        if (
+          !sameContext ||
+          remoteDraft.approved_revision === null ||
+          !Number.isSafeInteger(remoteDraft.approved_revision)
+        ) {
+          setSubmissionMessage(
+            "This consultation has already been submitted with a different brief. Contact WiZrd Labs if you need to change it.",
+          );
+          return;
+        }
+        approvedRevision = remoteDraft.approved_revision;
+      } else if (remoteDraft.state === "active") {
+        if (
+          hasKnownRevision &&
+          expectedRevision !== undefined &&
+          remoteDraft.revision !== expectedRevision &&
+          !sameContext
+        ) {
+          setSubmissionMessage(
+            "This consultation changed in another session. Reload it and review the latest saved version before approving.",
+          );
+          setNeedsReload(true);
+          return;
+        }
+        if (
+          !hasKnownRevision &&
+          remoteDraft.revision > 0 &&
+          !sameContext
+        ) {
+          setSubmissionMessage(
+            "A saved consultation already exists with different details. Reload it and review the latest saved version before approving.",
+          );
+          setNeedsReload(true);
+          return;
+        }
+
+        approvedRevision = remoteDraft.revision;
+        if (!sameContext) {
+          const { data: saveResult, error: saveError } = await supabase.rpc(
+            "save_consultation_draft",
+            {
+              p_draft_id: consultationDraftId,
+              p_expected_revision: remoteDraft.revision,
+              p_business_context_schema_version: 1,
+              p_business_context: businessContext,
+            },
+          );
+          if (saveError) {
+            setSubmissionMessage(getDraftRpcErrorMessage(saveError));
+            setAuthRecoveryRequired(getRpcErrorCode(saveError) === "42501");
+            setNeedsReload(
+              ["P0001", "40001"].includes(getRpcErrorCode(saveError) ?? ""),
+            );
+            return;
+          }
+          const savedDraft = saveResult?.[0];
+          if (
+            !savedDraft ||
+            savedDraft.draft_id !== consultationDraftId ||
+            !Number.isSafeInteger(savedDraft.revision) ||
+            savedDraft.revision <= remoteDraft.revision ||
+            savedDraft.business_context_schema_version !== 1 ||
+            typeof savedDraft.saved_at !== "string"
+          ) {
+            setSubmissionMessage(
+              "The saved brief could not be confirmed. Please retry before approving.",
+            );
+            return;
+          }
+          approvedRevision = savedDraft.revision;
+        }
+      } else {
+        setSubmissionMessage(
+          "This consultation is no longer active. Reopen it from your account before approving.",
+        );
+        return;
+      }
+
+      const readyDraft = {
+        ...acceptedDraft,
+        consultationDraftId,
+        consultationRevision: approvedRevision,
+      };
+      try {
+        writeProjectDraft(storageKey, readyDraft);
+        setDraft(readyDraft);
+      } catch (error) {
+        setStorageError(
+          error instanceof Error
+            ? error.message
+            : "The approved revision could not be saved in this browser session.",
+        );
+        return;
+      }
+
+      const { data: submissionResult, error: submissionError } =
+        await supabase.rpc("submit_consultation_draft", {
+          p_draft_id: consultationDraftId,
+          p_expected_revision: approvedRevision,
+          p_approved: true,
+        });
+      if (submissionError) {
+        setSubmissionMessage(getDraftRpcErrorMessage(submissionError));
+        setAuthRecoveryRequired(
+          getRpcErrorCode(submissionError) === "42501",
+        );
+        setNeedsReload(
+          ["P0001", "40001"].includes(
+            getRpcErrorCode(submissionError) ?? "",
+          ),
+        );
+        return;
+      }
+      const submittedProject = submissionResult?.[0];
+      if (
+        !submittedProject ||
+        !projectIdPattern.test(submittedProject.project_id) ||
+        submittedProject.source_draft_id !== consultationDraftId ||
+        submittedProject.status !== "submitted" ||
+        typeof submittedProject.submitted_at !== "string" ||
+        !Number.isSafeInteger(submittedProject.approved_revision) ||
+        submittedProject.approved_revision !== approvedRevision
+      ) {
+        setSubmissionMessage(
+          "The project submission could not be confirmed. Your consultation is preserved; please retry.",
+        );
+        return;
+      }
+
+      const projectId = submittedProject.project_id.toLowerCase();
+      const confirmedDraft = { ...readyDraft, idempotencyKey: undefined };
+      let cleanupWarning = false;
+      try {
+        writeProjectCleanupReceipt(
+          storageKey,
+          projectId,
+          approvalRequestKey,
+        );
+        if (
+          !clearProjectDraftWithCleanupReceipt(
+            storageKey,
+            projectId,
+            legacyStorageKeys,
+          )
+        ) {
+          throw new Error("The project cleanup receipt could not be verified.");
+        }
+        setDraft(confirmedDraft);
+        setStorageError(null);
+      } catch {
+        cleanupWarning = true;
+      }
+      router.push(createConfirmationHref(projectId, cleanupWarning));
+    } catch {
+      setSubmissionMessage(
+        "Approval could not be confirmed. Your consultation is preserved; please retry.",
+      );
+    } finally {
+      submissionInProgress.current = false;
+      setIsSubmitting(false);
+    }
+  }
+
+  function handleGuestApproval(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const validationError = validateGuestContact(guestContact);
+    if (validationError) {
+      setGuestContactError(validationError);
+      setGuestContactNotice(null);
+      return;
+    }
+
+    setGuestContactError(null);
+    setGuestContactNotice(
+      "Guest approval is not available yet. Your details have not been sent.",
+    );
+  }
+
+  async function handleLoadSavedRecovery() {
+    const consultationDraftId = draft.consultationDraftId;
+    const supabase = createClient();
+    if (!consultationDraftId || !supabase) {
+      setSubmissionMessage(
+        "The saved consultation could not be opened for recovery.",
+      );
+      return;
+    }
+
+    try {
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+      if (authError || !user) {
+        setAuthRecoveryRequired(true);
+        setSubmissionMessage(
+          "Sign in again to recover the latest saved consultation.",
+        );
+        return;
+      }
+
+      const { data: remoteDraft, error } = await supabase
+        .from("consultation_drafts")
+        .select("revision, state, business_context")
+        .eq("id", consultationDraftId)
+        .maybeSingle();
+      if (
+        error ||
+        !remoteDraft ||
+        !Number.isSafeInteger(remoteDraft.revision) ||
+        remoteDraft.revision < 0
+      ) {
+        setSubmissionMessage(
+          "The latest saved consultation could not be loaded. Please retry.",
+        );
+        return;
+      }
+      const context = parseConsultationBusinessContextV1(
+        remoteDraft.business_context,
+      );
+      if (!context) {
+        setSubmissionMessage(
+          "The saved consultation has an invalid format and cannot be recovered safely.",
+        );
+        return;
+      }
+
+      setSavedRecovery({
+        context,
+        revision: remoteDraft.revision,
+        state: remoteDraft.state,
+      });
+      setSubmissionMessage(null);
+    } catch {
+      setSubmissionMessage(
+        "The latest saved consultation could not be loaded. Please retry.",
+      );
+    }
+  }
+
+  function handleUseSavedVersion() {
+    if (!savedRecovery) return;
+    const now = Date.now();
+    const acceptedAt = savedRecovery.context.acceptedAt
+      ? Date.parse(savedRecovery.context.acceptedAt)
+      : Number.NaN;
+    const recoveredDraft: ProjectDraft = {
+      ...draft,
+      answers: savedRecovery.context.answers,
+      messages: savedRecovery.context.notes.map((text, index) => ({
+        id: `${now}-${index}`,
+        text,
+        createdAt: now,
+      })),
+      briefEdits: savedRecovery.context.briefEdits,
+      acceptedAt:
+        savedRecovery.state === "converted" && Number.isFinite(acceptedAt)
+          ? acceptedAt
+          : undefined,
+      consultationRevision: savedRecovery.revision,
+    };
+    try {
+      writeProjectDraft(storageKey, recoveredDraft);
+      setDraft(recoveredDraft);
+      setAccepted(false);
+      setNeedsReload(false);
+      setSavedRecovery(null);
+      setSubmissionMessage(
+        savedRecovery.state === "converted"
+          ? "The submitted version is loaded. Approving again will return its existing project."
+          : "The latest saved brief is loaded. Review it before approving.",
+      );
+      setStorageError(null);
+    } catch (error) {
+      setStorageError(
+        error instanceof Error
+          ? error.message
+          : "The saved consultation could not be restored in this browser.",
+      );
+    }
+  }
+
+  function handleKeepBrowserVersion() {
+    if (!savedRecovery || savedRecovery.state !== "active") return;
+    const keptDraft = {
+      ...draft,
+      acceptedAt: undefined,
+      consultationRevision: savedRecovery.revision,
+    };
+    try {
+      writeProjectDraft(storageKey, keptDraft);
+      setDraft(keptDraft);
+      setAccepted(false);
+      setNeedsReload(false);
+      setSavedRecovery(null);
+      setSubmissionMessage(
+        "Your browser version is kept. Approving will replace the active saved brief with these details.",
+      );
+      setStorageError(null);
+    } catch (error) {
+      setStorageError(
+        error instanceof Error
+          ? error.message
+          : "Your browser version could not be kept safely.",
+      );
+    }
   }
 
   function handleBriefEdit(sectionId: string, value: string) {
@@ -96,18 +689,29 @@ export function BriefScreen({
     };
     setDraft(nextDraft);
     setAccepted(false);
+    setSubmissionMessage(null);
+    try {
+      writeProjectDraft(storageKey, nextDraft);
+      setStorageError(null);
+    } catch (error) {
+      setStorageError(
+        error instanceof Error
+          ? error.message
+          : "The edited brief could not be saved locally.",
+      );
+    }
   }
 
   return (
     <section className="brief-screen" aria-labelledby="brief-title">
       <div className="brief-heading">
         <div>
-          <p className="screen-eyebrow">05 / Project brief review</p>
-          <h1 id="brief-title">Review your project draft.</h1>
+          <p className="screen-eyebrow">05 / Consultation brief review</p>
+          <h1 id="brief-title">Review your consultation draft.</h1>
         </div>
         <Link
           className="portal-button portal-button--quiet"
-          href={createConsultationHref(service.id, packageOption.id, projectId)}
+          href={createConsultationHref(service.id, packageOption.id)}
         >
           Request changes
         </Link>
@@ -135,6 +739,7 @@ export function BriefScreen({
               draft.briefEdits["project-overview"] ??
               `${getServiceProfile(service.id as Parameters<typeof getServiceProfile>[0]).overview} Intended selection: ${packageOption.name}.`
             }
+            disabled={isSubmitting}
             onChange={handleBriefEdit}
           />
         </BriefSection>
@@ -148,6 +753,7 @@ export function BriefScreen({
               draft.answers["business-type"] ??
               "Not supplied."
             }
+            disabled={isSubmitting}
             onChange={handleBriefEdit}
           />
         </BriefSection>
@@ -161,6 +767,7 @@ export function BriefScreen({
               draft.answers["project-objective"] ??
               "Not supplied."
             }
+            disabled={isSubmitting}
             onChange={handleBriefEdit}
             rows={4}
           />
@@ -180,6 +787,7 @@ export function BriefScreen({
                 value={
                   draft.briefEdits[`answer-${question.id}`] ?? answer
                 }
+                disabled={isSubmitting}
                 onChange={handleBriefEdit}
                 rows={3}
               />
@@ -212,6 +820,7 @@ export function BriefScreen({
               draft.answers.materials ??
               "Not supplied."
             }
+            disabled={isSubmitting}
             onChange={handleBriefEdit}
             rows={4}
           />
@@ -260,70 +869,225 @@ export function BriefScreen({
         <label className="brief-acceptance">
           <input
             checked={accepted}
-            onChange={(event) => {
-              const nextAccepted = event.target.checked;
-              setAccepted(nextAccepted);
-              if (!nextAccepted && draft.acceptedAt) {
-                setDraft((current) => ({
-                  ...current,
-                  acceptedAt: undefined,
-                }));
-              }
-            }}
+            onChange={(event) => setAccepted(event.target.checked)}
+            disabled={isSubmitting}
             type="checkbox"
           />
           <span>
-            I have reviewed this draft and understand it is not a contract.
-            WiZrd Labs must confirm final scope, pricing and delivery terms.
+            I have reviewed this consultation brief and approve submitting it
+            for WiZrd Labs to confirm final scope, pricing, and delivery terms.
           </span>
         </label>
         <div className="brief-actions__bottom">
           <p
-            className={saveState === "failed" ? "inline-error" : ""}
-            role={saveState === "failed" ? "alert" : "status"}
+            className={storageError || submissionMessage ? "inline-error" : ""}
+            role={submissionMessage || storageError ? "alert" : "status"}
           >
-            {saveState === "saving"
-                ? "Saving your brief…"
-                : saveState === "failed"
-                  ? saveError
-                  : savedAt
-                    ? `Saved ${new Intl.DateTimeFormat(undefined, {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                      }).format(new Date(savedAt))}. An accepted brief is not a formal project submission.`
-                    : hasUnsavedChanges
-                      ? "Your local changes are waiting to be saved."
-                      : "Your consultation is saved. Final scope, pricing, and delivery terms still require confirmation."}
+            {storageError ??
+              submissionMessage ??
+              "Approval submits this brief for review. A formal project is created only after the database confirms submission."}
           </p>
           <button
             className="portal-button portal-button--primary"
-            disabled={!accepted || Boolean(draft.acceptedAt)}
+            disabled={!accepted || Boolean(storageError) || isSubmitting}
             onClick={handleAcceptDraft}
             type="button"
           >
-            {draft.acceptedAt ? "Brief review recorded" : "Record brief review"}{" "}
+            {isSubmitting ? "Submitting brief…" : "Approve brief"}{" "}
             <span aria-hidden="true">→</span>
           </button>
-          {saveState === "failed" ? (
-            <div className="consultation-save-actions">
-              <button
-                className="text-button"
-                onClick={retrySave}
-                type="button"
-              >
-                Retry save
-              </button>
-              <button
-                className="text-button"
-                onClick={() => void reloadSavedVersion()}
-                type="button"
-              >
-                Reload saved version
-              </button>
-            </div>
+          {needsReload ? (
+            <button
+              className="text-button"
+              onClick={() => void handleLoadSavedRecovery()}
+              type="button"
+            >
+              Compare saved consultation versions
+            </button>
+          ) : null}
+          {authRecoveryRequired ? (
+            <Link
+              className="text-button"
+              href={createAuthHref(
+                "/login",
+                createBriefHref(service.id, packageOption.id),
+              )}
+            >
+              Sign in again
+            </Link>
           ) : null}
         </div>
       </div>
+
+      {savedRecovery ? (
+        <section
+          aria-labelledby="saved-recovery-title"
+          className="brief-section guest-approval-panel"
+        >
+          <h2 id="saved-recovery-title">Choose which consultation version to use</h2>
+          <p>
+            Latest saved revision {savedRecovery.revision}
+            {savedRecovery.state === "converted"
+              ? " has already been submitted."
+              : " is active."}{" "}
+            Review the saved content before continuing.
+          </p>
+          <details>
+            <summary>View latest saved brief</summary>
+            <pre>{JSON.stringify(savedRecovery.context, null, 2)}</pre>
+          </details>
+          <div className="guest-approval-panel__actions">
+            <button
+              className="portal-button portal-button--primary"
+              onClick={handleUseSavedVersion}
+              type="button"
+            >
+              Use saved version
+            </button>
+            {savedRecovery.state === "active" ? (
+              <button
+                className="portal-button portal-button--quiet"
+                onClick={handleKeepBrowserVersion}
+                type="button"
+              >
+                Keep my browser version
+              </button>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+
+      {guestApprovalOpen ? (
+        <section
+          aria-labelledby="guest-approval-title"
+          className="brief-section guest-approval-panel"
+        >
+          <h2 id="guest-approval-title">Approve as a guest</h2>
+          <p>
+            Sign in or create an account to submit this consultation now. The
+            guest-submission service is not available yet, so this form will
+            not send or save your contact details.
+          </p>
+          <div className="guest-approval-panel__auth">
+            <Link
+              className="portal-button portal-button--primary"
+              href={createAuthHref(
+                "/login",
+                createBriefHref(service.id, packageOption.id),
+              )}
+            >
+              Sign in to approve
+            </Link>
+            <Link
+              className="portal-button portal-button--quiet"
+              href={createAuthHref(
+                "/signup",
+                createBriefHref(service.id, packageOption.id),
+              )}
+            >
+              Create an account
+            </Link>
+          </div>
+          <form noValidate onSubmit={handleGuestApproval}>
+            <label className="brief-edit-field">
+              <span>Full name</span>
+              <input
+                autoComplete="name"
+                maxLength={200}
+                onChange={(event) =>
+                  setGuestContact({
+                    ...guestContact,
+                    fullName: event.target.value,
+                  })
+                }
+                value={guestContact.fullName}
+              />
+            </label>
+            <label className="brief-edit-field">
+              <span>Email address</span>
+              <input
+                autoComplete="email"
+                onChange={(event) =>
+                  setGuestContact({
+                    ...guestContact,
+                    email: event.target.value,
+                  })
+                }
+                type="email"
+                value={guestContact.email}
+              />
+            </label>
+            <label className="brief-edit-field">
+              <span>Phone number</span>
+              <input
+                autoComplete="tel"
+                onChange={(event) =>
+                  setGuestContact({
+                    ...guestContact,
+                    phone: event.target.value,
+                  })
+                }
+                type="tel"
+                value={guestContact.phone}
+              />
+            </label>
+            <label className="brief-edit-field">
+              <span>Preferred contact method</span>
+              <select
+                onChange={(event) =>
+                  setGuestContact({
+                    ...guestContact,
+                    preferredContactMethod:
+                      event.target.value === "phone" ? "phone" : "email",
+                  })
+                }
+                value={guestContact.preferredContactMethod}
+              >
+                <option value="email">Email</option>
+                <option value="phone">Phone</option>
+              </select>
+            </label>
+            <label className="brief-acceptance">
+              <input
+                checked={guestContact.permissionToContact}
+                onChange={(event) =>
+                  setGuestContact({
+                    ...guestContact,
+                    permissionToContact: event.target.checked,
+                  })
+                }
+                type="checkbox"
+              />
+              <span>
+                I give WiZrd Labs permission to contact me about this request.
+              </span>
+            </label>
+            {guestContactError ? (
+              <p className="inline-error" role="alert">
+                {guestContactError}
+              </p>
+            ) : null}
+            {guestContactNotice ? (
+              <p role="status">{guestContactNotice}</p>
+            ) : null}
+            <div className="guest-approval-panel__actions">
+              <button
+                className="portal-button portal-button--quiet"
+                onClick={() => setGuestApprovalOpen(false)}
+                type="button"
+              >
+                Close
+              </button>
+              <button
+                className="portal-button portal-button--primary"
+                type="submit"
+              >
+                Check guest details
+              </button>
+            </div>
+          </form>
+        </section>
+      ) : null}
     </section>
   );
 }

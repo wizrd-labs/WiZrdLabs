@@ -43,6 +43,10 @@ export function ProjectHistory({
   error,
   projects,
 }: ProjectHistoryProps) {
+  const submittedProjects = projects.filter(
+    (project) => project.status !== "consultation",
+  );
+
   return (
     <section
       aria-labelledby="project-history-title"
@@ -55,7 +59,8 @@ export function ProjectHistory({
         </div>
         {!error ? (
           <span className="project-history__count">
-            {projects.length} {projects.length === 1 ? "project" : "projects"}
+            {submittedProjects.length}{" "}
+            {submittedProjects.length === 1 ? "project" : "projects"}
           </span>
         ) : null}
       </header>
@@ -67,7 +72,7 @@ export function ProjectHistory({
         >
           Your project history could not be loaded. Please try again later.
         </p>
-      ) : projects.length === 0 ? (
+      ) : submittedProjects.length === 0 ? (
         <div className="project-history__empty">
           <p>You do not have any saved projects yet.</p>
           <Link className="portal-button portal-button--quiet" href="/">
@@ -76,7 +81,7 @@ export function ProjectHistory({
         </div>
       ) : (
         <ul className="project-history__list">
-          {projects.map((project) => (
+          {submittedProjects.map((project) => (
             <li key={project.id}>
               <article
                 aria-label={`${project.service_name_snapshot} project`}
@@ -113,12 +118,6 @@ export function ProjectHistory({
                   <h3>{project.service_name_snapshot}</h3>
                   <p>{project.offer_name_snapshot}</p>
                 </div>
-
-                {project.status === "consultation" ? (
-                  <p className="project-history__status-note">
-                    This consultation has not been submitted.
-                  </p>
-                ) : null}
 
                 <footer className="project-history__post-footer">
                   <span>

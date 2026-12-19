@@ -124,31 +124,20 @@ export function getPackage(
 export function createConsultationHref(
   serviceId: string,
   packageId: string,
-  projectId?: string,
 ): string {
   const query = new URLSearchParams({
     service: serviceId,
     package: packageId,
   });
-  if (projectId) {
-    query.set("project", projectId);
-  }
 
   return `/consultation?${query.toString()}`;
 }
 
-export function createBriefHref(
-  serviceId: string,
-  packageId: string,
-  projectId?: string,
-): string {
+export function createBriefHref(serviceId: string, packageId: string): string {
   const query = new URLSearchParams({
     service: serviceId,
     package: packageId,
   });
-  if (projectId) {
-    query.set("project", projectId);
-  }
 
   return `/brief?${query.toString()}`;
 }

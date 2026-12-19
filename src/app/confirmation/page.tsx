@@ -27,7 +27,7 @@ type ConfirmationPageProps = {
 const projectIdPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const confirmationProjectColumns =
-  "id, service_key, offer_key, offer_type, service_name_snapshot, offer_name_snapshot, business_context, updated_at, status" as const;
+  "id, service_key, offer_key, offer_type, service_name_snapshot, offer_name_snapshot, status" as const;
 
 type ConfirmationProject = Pick<
   Tables<"projects">,
@@ -37,8 +37,6 @@ type ConfirmationProject = Pick<
   | "offer_type"
   | "service_name_snapshot"
   | "offer_name_snapshot"
-  | "business_context"
-  | "updated_at"
   | "status"
 >;
 
@@ -182,10 +180,9 @@ async function ConfirmationPageContent({
       backHref={
         cleanupWarning
           ? "/"
-            : createBriefHref(
+          : createBriefHref(
               lookup.project.service_key,
               lookup.project.offer_key,
-                lookup.project.id,
             )
       }
       backLabel={cleanupWarning ? "Service hub" : "Brief review"}
@@ -193,14 +190,12 @@ async function ConfirmationPageContent({
     >
       <SubmissionState
         cleanupWarning={cleanupWarning}
-        context={lookup.project.business_context}
         draftKey={getProjectDraftKey(
           lookup.project.service_key,
           lookup.project.offer_key,
         )}
         legacyDraftKeys={legacyStorageKeys}
         project={lookup.project}
-        updatedAt={lookup.project.updated_at}
       />
     </PortalFrame>
   );

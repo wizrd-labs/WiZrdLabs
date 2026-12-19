@@ -74,14 +74,14 @@ test("empty project history has a clear empty state", () => {
   assert.doesNotMatch(html, /View project/);
 });
 
-test("history links use the confirmation route and consultation is not submitted", () => {
+test("submitted project history links use the confirmation route", () => {
   const projectId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const html = renderHistory([
     {
       id: projectId,
       service_name_snapshot: "Website Development",
       offer_name_snapshot: "Launch Website",
-      status: "consultation",
+      status: "submitted",
       created_at: "2026-12-15T10:00:00.000Z",
       updated_at: "2026-12-16T10:00:00.000Z",
       business_context: "must not be rendered",
@@ -92,10 +92,26 @@ test("history links use the confirmation route and consultation is not submitted
   assert.match(html, /Website Development/);
   assert.match(html, /Launch Website/);
   assert.match(html, /Example Customer/);
-  assert.match(html, /Consultation/);
-  assert.match(html, /This consultation has not been submitted\./);
+  assert.match(html, /Submitted/);
   assert.match(html, new RegExp(`/confirmation\\?project=${projectId}`));
   assert.doesNotMatch(html, /must not be rendered/);
+});
+
+test("legacy consultation rows are excluded from My Projects", () => {
+  const html = renderHistory([
+    {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      service_name_snapshot: "Website Development",
+      offer_name_snapshot: "Launch Website",
+      status: "consultation",
+      created_at: "2026-12-15T10:00:00.000Z",
+      updated_at: "2026-12-16T10:00:00.000Z",
+    },
+  ]);
+
+  assert.match(html, /You do not have any saved projects yet\./);
+  assert.doesNotMatch(html, /Website Development/);
+  assert.doesNotMatch(html, /View project/);
 });
 
 test("project history query failures are shown as errors, not an empty list", () => {

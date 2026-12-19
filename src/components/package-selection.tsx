@@ -193,7 +193,7 @@ function OfferCard({
         className="portal-button portal-button--primary"
         href={createConsultationHref(service.id, offer.id)}
       >
-        Continue with WiZrd AI
+        Continue with WiZrd
         <span aria-hidden="true">→</span>
       </Link>
     </article>

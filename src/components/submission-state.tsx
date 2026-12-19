@@ -6,9 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   createBriefHref,
   createConfirmationHref,
-  createConsultationHref,
 } from "@/data/services";
-import { readStoredProjectContext } from "@/lib/project-context";
 import {
   clearProjectDraftWithCleanupReceipt,
   getProjectDraftCleanupStatus,
@@ -25,26 +23,20 @@ type SubmissionProject = Pick<
   | "service_key"
   | "service_name_snapshot"
   | "status"
-  | "business_context"
-  | "updated_at"
 >;
 
 type SubmissionStateProps = {
   cleanupWarning: boolean;
-  context: Tables<"projects">["business_context"];
   draftKey: string;
   legacyDraftKeys: string[];
   project: SubmissionProject;
-  updatedAt: string;
 };
 
 export function SubmissionState({
   cleanupWarning,
-  context,
   draftKey,
   legacyDraftKeys,
   project,
-  updatedAt,
 }: SubmissionStateProps) {
   const router = useRouter();
   const [cleanupStatus, setCleanupStatus] = useState<
@@ -52,7 +44,6 @@ export function SubmissionState({
   >("checking");
   const [cleanupError, setCleanupError] = useState<string | null>(null);
   const [isCleaning, setIsCleaning] = useState(false);
-  const savedContext = readStoredProjectContext(context);
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {
@@ -105,14 +96,11 @@ export function SubmissionState({
       <div className="submission-status-mark" aria-hidden="true">
         <span>✓</span>
       </div>
-      <h1 id="submission-title">
-        {project.status === "consultation"
-          ? "Your consultation is saved."
-          : "Your project details are ready."}
-      </h1>
+      <h1 id="submission-title">Your consultation project is ready.</h1>
       <p className="submission-screen__message">
-        Status: <strong>{project.status}</strong>. A saved consultation is not
-        a formal submission, approval, or active project.
+        Your project is saved with status <strong>{project.status}</strong>.
+        This creates a persistent consultation record; it does not mean the
+        project has been submitted, approved, or activated.
       </p>
       <div className="submission-summary">
         <span>{project.service_name_snapshot}</span>
@@ -124,89 +112,6 @@ export function SubmissionState({
         Project reference: {project.id}. WiZrd Labs must confirm final scope,
         pricing, and delivery terms.
       </p>
-      <p className="submission-screen__note">
-        Last server-confirmed update:{" "}
-        {new Intl.DateTimeFormat(undefined, {
-          dateStyle: "medium",
-          timeStyle: "short",
-        }).format(new Date(updatedAt))}
-        {savedContext.ok && savedContext.savedAt
-          ? ` (brief saved ${new Intl.DateTimeFormat(undefined, {
-              dateStyle: "medium",
-              timeStyle: "short",
-            }).format(new Date(savedContext.savedAt))})`
-          : ""}
-      </p>
-      {savedContext.ok ? (
-        <section className="saved-consultation" aria-label="Saved consultation">
-          {Object.keys(savedContext.value.briefEdits).length ? (
-            <div>
-              <h2>Brief edits</h2>
-              {Object.entries(savedContext.value.briefEdits).map(
-                ([section, text]) => (
-                  <p key={section}>
-                    <strong>{section.replace(/-/g, " ")}:</strong> {text}
-                  </p>
-                ),
-              )}
-            </div>
-          ) : null}
-          {Object.keys(savedContext.value.answers).length ? (
-            <div>
-              <h2>Questionnaire answers</h2>
-              {Object.entries(savedContext.value.answers).map(
-                ([question, answer]) => (
-                  <p key={question}>
-                    <strong>{question.replace(/-/g, " ")}:</strong> {answer}
-                  </p>
-                ),
-              )}
-            </div>
-          ) : null}
-          {savedContext.value.notes.length ? (
-            <div>
-              <h2>Your consultation notes</h2>
-              {savedContext.value.notes.map((note, index) => (
-                <p key={`${index}-${note}`}>{note}</p>
-              ))}
-            </div>
-          ) : null}
-          {savedContext.value.acceptedAt !== null ? (
-            <p className="submission-screen__note">
-              You marked this brief reviewed. This does not submit the project.
-            </p>
-          ) : null}
-        </section>
-      ) : (
-        <p className="submission-screen__note" role="alert">
-          Saved consultation details could not be read safely.
-        </p>
-      )}
-      {project.status === "consultation" ? (
-        <div className="submission-project-actions">
-          <Link
-            className="portal-button portal-button--primary"
-            href={createConsultationHref(
-              project.service_key,
-              project.offer_key,
-              project.id,
-            )}
-          >
-            Continue consultation
-            <span aria-hidden="true">→</span>
-          </Link>
-          <Link
-            className="portal-button portal-button--quiet"
-            href={createBriefHref(
-              project.service_key,
-              project.offer_key,
-              project.id,
-            )}
-          >
-            Review brief
-          </Link>
-        </div>
-      ) : null}
       {cleanupStatus === "checking" ? (
         <p className="submission-screen__note" role="status">
           Checking this project’s local retry state…
@@ -237,11 +142,7 @@ export function SubmissionState({
           </p>
           <Link
             className="portal-button portal-button--quiet"
-            href={createBriefHref(
-              project.service_key,
-              project.offer_key,
-              project.id,
-            )}
+            href={createBriefHref(project.service_key, project.offer_key)}
           >
             Return to brief and retry this project
             <span aria-hidden="true">→</span>
@@ -257,19 +158,9 @@ export function SubmissionState({
       ) : (
         <Link
           className="portal-button portal-button--quiet"
-          href={
-            project.status === "consultation"
-              ? createConsultationHref(
-                  project.service_key,
-                  project.offer_key,
-                  project.id,
-                )
-              : "/account"
-          }
+          href={createBriefHref(project.service_key, project.offer_key)}
         >
-          {project.status === "consultation"
-            ? "Continue saved consultation"
-            : "Return to account"}
+          Start another project
           <span aria-hidden="true">→</span>
         </Link>
       )}
