@@ -1,10 +1,9 @@
-import Link from "next/link";
 import {
-  createConsultationHref,
   formatPrice,
   type ServiceOption,
   type SelectableOffer,
 } from "@/data/services";
+import { ConsultationStartLink } from "@/components/consultation-start-link";
 
 type PackageSelectionProps = {
   service: ServiceOption;
@@ -188,14 +187,12 @@ function OfferCard({
         </div>
       </dl>
 
-      <Link
-        aria-label={`Continue with ${offer.name} for ${service.name}`}
-        className="portal-button portal-button--primary"
-        href={createConsultationHref(service.id, offer.id)}
-      >
-        Continue with WiZrd
-        <span aria-hidden="true">→</span>
-      </Link>
+      <ConsultationStartLink
+        offerId={offer.id}
+        offerName={offer.name}
+        serviceId={service.id}
+        serviceName={service.name}
+      />
     </article>
   );
 }

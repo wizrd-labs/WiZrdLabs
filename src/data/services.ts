@@ -124,11 +124,15 @@ export function getPackage(
 export function createConsultationHref(
   serviceId: string,
   packageId: string,
+  initiationId?: string,
 ): string {
   const query = new URLSearchParams({
     service: serviceId,
     package: packageId,
   });
+  if (initiationId) {
+    query.set("start", initiationId);
+  }
 
   return `/consultation?${query.toString()}`;
 }

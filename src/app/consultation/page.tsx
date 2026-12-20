@@ -7,6 +7,7 @@ import {
   getPackage,
   getService,
 } from "@/data/services";
+import { isConsultationInitiationId } from "@/lib/ai/wizrd-function";
 import { getSingleQueryValue, type RouteSearchParams } from "@/lib/route-query";
 
 type ConsultationPageProps = {
@@ -40,6 +41,7 @@ async function ConsultationPageContent({
   const packageOption = service
     ? getPackage(service, getSingleQueryValue(query.package))
     : undefined;
+  const initiationId = getSingleQueryValue(query.start);
 
   if (!service || !packageOption) {
     return (
@@ -80,6 +82,9 @@ async function ConsultationPageContent({
       stepLabel="04 / CONSULTATION"
     >
       <ConsultationScreen
+        initiationId={
+          isConsultationInitiationId(initiationId) ? initiationId : null
+        }
         key={`${service.id}:${packageOption.id}`}
         packageOption={packageOption}
         service={service}

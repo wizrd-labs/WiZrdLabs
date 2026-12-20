@@ -59,18 +59,107 @@ test("function errors are mapped to safe customer-facing categories", async () =
 
 const {
   chooseWaitingMessage,
+  createAIMessageId,
+  createConsultationInitiationId,
+  createConsultationOpeningMessage,
+  createConsultationSelectionContext,
   createRelevantCatalogueContext,
   createWizrdRequestBody,
+  getMessagesForAIResponseRetry,
   invokeWizrdFunction,
+  isPendingConsultationInitiation,
   loadSavedConversations,
   loadSavedMessages,
   parseWizrdResponse,
+  registerConsultationInitiation,
+  startConsultationOnce,
 } = moduleExports;
 
 const sharedContext = {
   catalogueContext: { service: { id: "web" }, offer: { id: "launch" } },
   consultationContext: { selection: { service: "web" } },
 };
+
+test("message IDs work when crypto.randomUUID is unavailable", () => {
+  const first = createAIMessageId();
+  const second = createAIMessageId();
+
+  assert.match(first, /^message-[a-z0-9-]+$/);
+  assert.notEqual(first, second);
+});
+
+test("consultation initiation can be claimed only once across remounts", () => {
+  const values = new Map();
+  const storage = {
+    getItem(key) {
+      return values.get(key) ?? null;
+    },
+    setItem(key, value) {
+      values.set(key, value);
+    },
+  };
+  const initiationId = createConsultationInitiationId();
+  let starts = 0;
+
+  registerConsultationInitiation(initiationId, storage);
+  assert.equal(isPendingConsultationInitiation(initiationId, storage), true);
+  assert.equal(
+    startConsultationOnce(initiationId, storage, () => {
+      starts += 1;
+    }),
+    true,
+  );
+  assert.equal(
+    startConsultationOnce(initiationId, storage, () => {
+      starts += 1;
+    }),
+    false,
+  );
+  assert.equal(starts, 1);
+  assert.equal(isPendingConsultationInitiation(initiationId, storage), false);
+  assert.throws(
+    () => registerConsultationInitiation(initiationId, storage),
+    /already been started/,
+  );
+});
+
+test("opening message names the selected package or standalone offer", () => {
+  assert.match(
+    createConsultationOpeningMessage(
+      "Website Development",
+      "Launch Website",
+      "package",
+    ),
+    /Launch Website package under Website Development/,
+  );
+  assert.match(
+    createConsultationOpeningMessage(
+      "Search Engine Optimisation",
+      "SEO Audit",
+      "standalone",
+    ),
+    /SEO Audit offer under Search Engine Optimisation/,
+  );
+});
+
+test("retry reuses the existing customer message without appending another", () => {
+  const openingMessage = {
+    id: "opening",
+    role: "user",
+    content: createConsultationOpeningMessage(
+      "Website Development",
+      "Launch Website",
+      "package",
+    ),
+  };
+  const retryMessages = getMessagesForAIResponseRetry([openingMessage]);
+
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(retryMessages)),
+    [openingMessage],
+  );
+  assert.equal(getMessagesForAIResponseRetry([]), null);
+});
 
 test("a normal first-message request is small and within the byte limit", () => {
   const body = createWizrdRequestBody({
@@ -124,7 +213,7 @@ test("signed-in requests use the persisted conversation id and omit browser hist
   assert.ok(new TextEncoder().encode(JSON.stringify(body)).byteLength < 40_000);
 });
 
-test("catalogue context includes only the selected service and offer details", () => {
+test("the initial function request carries the selected service and offer details", async () => {
   const service = {
     id: "website-development",
     name: "Website Development",
@@ -165,24 +254,150 @@ test("catalogue context includes only the selected service and offer details", (
 
   const context = createRelevantCatalogueContext("1", service, selectedOffer);
   const body = createWizrdRequestBody({
-    message: "Can you explain this package?",
+    message: createConsultationOpeningMessage(
+      service.name,
+      selectedOffer.name,
+      selectedOffer.kind,
+    ),
     conversationId: null,
     isSignedIn: false,
     previousMessages: [],
     catalogueContext: context,
-    consultationContext: { selection: { service_id: service.id } },
+    consultationContext: createConsultationSelectionContext(
+      service,
+      selectedOffer,
+    ),
   });
   const serializedCatalogue = JSON.stringify(body.catalogue_context);
 
+  assert.match(body.message, /Launch Website package under Website Development/);
   assert.equal(body.catalogue_context.offer.id, selectedOffer.id);
   assert.equal(body.catalogue_context.offer.price.amount, 499);
   assert.equal(body.catalogue_context.offer.scope[0].text, selectedOffer.scope[0].text);
   assert.equal(body.catalogue_context.service.id, service.id);
+  assert.equal(body.catalogue_context.service.key, service.id);
+  assert.equal(
+    body.catalogue_context.service.commercial_terms.source_text,
+    service.commercialTerms.sourceText,
+  );
+  assert.equal(body.catalogue_context.offer.key, selectedOffer.id);
+  assert.equal(body.catalogue_context.offer.type, "package");
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(body.consultation_context.selected_offer)),
+    {
+      service_key: service.id,
+      service_name: service.name,
+      offer_key: selectedOffer.id,
+      offer_name: selectedOffer.name,
+      offer_type: "package",
+    },
+  );
   assert.ok(!serializedCatalogue.includes("unselected-package"));
   assert.ok(!serializedCatalogue.includes(unrelatedService.id));
   assert.ok(serializedCatalogue.length < 12_000);
   assert.ok(JSON.stringify(body.consultation_context).length < 6_000);
   assert.ok(new TextEncoder().encode(JSON.stringify(body)).byteLength < 40_000);
+
+  const differentPackage = {
+    ...selectedOffer,
+    id: "website-growth",
+    name: "Growth Website",
+    price: { ...selectedOffer.price, amount: 999 },
+  };
+  const differentPackageContext = createRelevantCatalogueContext(
+    "1",
+    service,
+    differentPackage,
+  );
+  assert.equal(differentPackageContext.offer.key, "website-growth");
+  assert.equal(differentPackageContext.offer.price.amount, 999);
+
+  const standaloneService = {
+    ...service,
+    id: "seo",
+    name: "Search Engine Optimisation",
+  };
+  const standaloneOffer = {
+    ...selectedOffer,
+    kind: "standalone",
+    id: "seo-audit",
+    serviceId: standaloneService.id,
+  };
+  const standaloneContext = createRelevantCatalogueContext(
+    "1",
+    standaloneService,
+    standaloneOffer,
+  );
+  const standaloneSelection = createConsultationSelectionContext(
+    standaloneService,
+    standaloneOffer,
+  );
+  assert.equal(standaloneContext.offer.key, "seo-audit");
+  assert.equal(standaloneContext.offer.type, "standalone");
+  assert.equal(standaloneContext.service.key, "seo");
+  assert.equal(standaloneSelection.selected_offer.offer_key, "seo-audit");
+  assert.equal(standaloneSelection.selected_offer.offer_type, "standalone");
+
+  let invocation;
+  const client = {
+    functions: {
+      async invoke(name, options) {
+        invocation = { name, body: options.body };
+        return {
+          data: {
+            reply: "Let's review the Launch Website package.",
+            conversation_id: null,
+            persisted: false,
+          },
+          error: null,
+        };
+      },
+    },
+  };
+  await invokeWizrdFunction(client, body, new AbortController().signal);
+  assert.equal(invocation.name, "wizrd");
+  assert.equal(invocation.body.message, body.message);
+  assert.equal(
+    invocation.body.consultation_context.selected_offer.offer_key,
+    selectedOffer.id,
+  );
+  assert.equal(invocation.body.catalogue_context.offer.price.amount, 499);
+
+  const signedInBody = createWizrdRequestBody({
+    message: body.message,
+    conversationId: null,
+    isSignedIn: true,
+    previousMessages: [{ id: "old", role: "user", content: "already saved" }],
+    catalogueContext: context,
+    consultationContext: createConsultationSelectionContext(
+      service,
+      selectedOffer,
+    ),
+  });
+  assert.equal("history" in signedInBody, false);
+  const signedInResponse = await invokeWizrdFunction(
+    {
+      functions: {
+        async invoke(name, options) {
+          assert.equal(name, "wizrd");
+          assert.equal(options.body.message, body.message);
+          assert.equal(options.body.catalogue_context.offer.key, selectedOffer.id);
+          return {
+            data: {
+              reply: "Let's review the Launch Website package.",
+              conversation_id: "saved-conversation-id",
+              persisted: true,
+            },
+            error: null,
+          };
+        },
+      },
+    },
+    signedInBody,
+    new AbortController().signal,
+  );
+  assert.equal(signedInResponse.persisted, true);
+  assert.equal(signedInResponse.conversationId, "saved-conversation-id");
 });
 
 test("oversized consultation context is rejected instead of truncated", () => {

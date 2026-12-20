@@ -3,16 +3,20 @@
 import Link from "next/link";
 import { use } from "react";
 import { browser } from "react-dom";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   clearProjectDraft,
   createEmptyProjectDraft,
   getLegacyProjectDraftKeys,
   getProjectDraftKey,
   readProjectDraft,
-  writeProjectDraft,
   type ProjectDraft,
-  type ProjectMessage,
 } from "@/lib/project-draft";
 import {
   catalogueVersion,
@@ -25,17 +29,24 @@ import { createClient } from "@/lib/supabase/client";
 import type { Json } from "@/lib/supabase/database.types";
 import {
   chooseWaitingMessage,
+  createAIMessageId,
+  createConsultationOpeningMessage,
+  createConsultationSelectionContext,
   createRelevantCatalogueContext,
   createWizrdRequestBody,
+  getMessagesForAIResponseRetry,
+  isPendingConsultationInitiation,
   invokeWizrdFunction,
   loadSavedConversations,
   loadSavedMessages,
+  startConsultationOnce,
   WizrdRequestError,
   type AIConversationMessage,
   type SavedConversation,
 } from "@/lib/ai/wizrd-function";
 
 type ConsultationScreenProps = {
+  initiationId: string | null;
   service: ServiceOption;
   packageOption: SelectableOffer;
 };
@@ -46,11 +57,7 @@ function createConsultationContext(
   offer: SelectableOffer,
 ): Json {
   return {
-    selection: {
-      service_id: service.id,
-      offer_id: offer.id,
-      offer_type: offer.kind,
-    },
+    ...createConsultationSelectionContext(service, offer),
     answers: draft.answers,
     notes: draft.messages.map((message) => message.text),
     briefEdits: draft.briefEdits,
@@ -61,6 +68,7 @@ function createConsultationContext(
 }
 
 export function ConsultationScreen({
+  initiationId,
   service,
   packageOption,
 }: ConsultationScreenProps) {
@@ -90,7 +98,6 @@ export function ConsultationScreen({
     }
   });
   const [draft, setDraft] = useState<ProjectDraft>(initialDraft.draft);
-  const [input, setInput] = useState("");
   const [aiInput, setAiInput] = useState("");
   const [aiMessages, setAiMessages] = useState<AIConversationMessage[]>([]);
   const [aiLoading, setAiLoading] = useState(false);
@@ -111,7 +118,6 @@ export function ConsultationScreen({
   const [storageError, setStorageError] = useState<string | null>(
     initialDraft.error,
   );
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [supabase] = useState(() => createClient());
   const conversationRef = useRef<HTMLDivElement>(null);
   const aiRequestController = useRef<AbortController | null>(null);
@@ -194,7 +200,18 @@ export function ConsultationScreen({
         if (!active) return;
         setConversations(savedConversations);
         const mostRecent = savedConversations[0];
-        if (mostRecent) {
+        let isPendingStart = false;
+        if (initiationId) {
+          try {
+            isPendingStart = isPendingConsultationInitiation(
+              initiationId,
+              window.sessionStorage,
+            );
+          } catch {
+            isPendingStart = false;
+          }
+        }
+        if (mostRecent && !isPendingStart) {
           setActiveConversationId(mostRecent.id);
           setConversationLoading(true);
           const savedMessages = await loadSavedMessages(
@@ -222,48 +239,12 @@ export function ConsultationScreen({
       active = false;
       aiRequestController.current?.abort();
     };
-  }, [supabase]);
-
-  function handleSaveMessage(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const text = input.trim();
-    if (!text) {
-      return;
-    }
-
-    const now = Date.now();
-    const nextMessages: ProjectMessage[] = [
-      ...draft.messages,
-      {
-        id: `${now}-${draft.messages.length}`,
-        text,
-        createdAt: now,
-      },
-    ];
-    const nextDraft = { ...draft, messages: nextMessages };
-    setDraft(nextDraft);
-    setInput("");
-    setStatusMessage(
-      "Note saved in this browser session. It was not sent to WiZrd.",
-    );
-
-    try {
-      writeProjectDraft(storageKey, nextDraft);
-      setStorageError(null);
-    } catch (error) {
-      setStorageError(
-        error instanceof Error
-          ? error.message
-          : "This note could not be saved in this browser session.",
-      );
-    }
-  }
+  }, [initiationId, supabase]);
 
   function handleClearProjectNotes() {
     try {
       const nextDraft = clearProjectDraft(storageKey, legacyStorageKeys);
       setDraft(nextDraft);
-      setStatusMessage("Local consultation notes cleared.");
       setStorageError(null);
     } catch (error) {
       setStorageError(
@@ -274,94 +255,153 @@ export function ConsultationScreen({
     }
   }
 
-  async function requestAssistant(messages: AIConversationMessage[]) {
-    const submittedMessage = messages.at(-1);
-    if (!submittedMessage || submittedMessage.role !== "user") return;
-    if (!supabase) {
-      setAiError("WiZrd is temporarily unavailable. Please try again later.");
+  const requestAssistant = useCallback(
+    async (
+      messages: AIConversationMessage[],
+      startNewConversation = false,
+    ) => {
+      const submittedMessage = messages.at(-1);
+      if (!submittedMessage || submittedMessage.role !== "user") return;
+      if (!supabase) {
+        setAiError("WiZrd is temporarily unavailable. Please try again later.");
+        return;
+      }
+
+      const controller = new AbortController();
+      aiRequestController.current = controller;
+      setAiError(null);
+      setAiLoading(true);
+      const nextWaitingMessage = chooseWaitingMessage(
+        submittedMessage.content,
+        previousWaitingMessage.current,
+      );
+      previousWaitingMessage.current = nextWaitingMessage;
+      setWaitingMessage(nextWaitingMessage);
+      const requestConversationId = startNewConversation
+        ? null
+        : activeConversationId;
+
+      try {
+        const body = createWizrdRequestBody({
+          message: submittedMessage.content,
+          conversationId: requestConversationId,
+          isSignedIn: accountStatus === "signed-in",
+          previousMessages: messages.slice(0, -1),
+          catalogueContext: createRelevantCatalogueContext(
+            catalogueVersion,
+            service,
+            packageOption,
+          ),
+          consultationContext: createConsultationContext(
+            draft,
+            service,
+            packageOption,
+          ),
+        });
+        const response = await invokeWizrdFunction(
+          supabase,
+          body,
+          controller.signal,
+        );
+        if (
+          accountStatus === "signed-in" &&
+          (!response.persisted ||
+            !response.conversationId ||
+            (requestConversationId !== null &&
+              response.conversationId !== requestConversationId))
+        ) {
+          throw new WizrdRequestError("conversation_save_failed");
+        }
+
+        if (aiRequestController.current !== controller) return;
+        if (accountStatus === "signed-in" && response.conversationId) {
+          setActiveConversationId(response.conversationId);
+          try {
+            setConversations(await loadSavedConversations(supabase));
+            setConversationError(null);
+          } catch {
+            setConversationError(
+              "WiZrd replied, but the conversation list could not be refreshed.",
+            );
+          }
+        }
+        setAiMessages([
+          ...messages,
+          {
+            id: createAIMessageId(),
+            role: "assistant",
+            content: response.reply,
+          },
+        ]);
+      } catch (error) {
+        if (aiRequestController.current !== controller) return;
+        setAiError(
+          controller.signal.aborted
+            ? "Response stopped. You can retry it."
+            : error instanceof Error
+              ? error.message
+              : "WiZrd encountered an unexpected error. Please try again.",
+        );
+      } finally {
+        if (aiRequestController.current === controller) {
+          aiRequestController.current = null;
+          setAiLoading(false);
+          setWaitingMessage(null);
+        }
+      }
+    },
+    [accountStatus, activeConversationId, draft, packageOption, service, supabase],
+  );
+
+  useEffect(() => {
+    if (
+      !initiationId ||
+      accountStatus === "checking" ||
+      conversationsLoading ||
+      conversationLoading
+    ) {
       return;
     }
 
-    const controller = new AbortController();
-    aiRequestController.current = controller;
-    setAiError(null);
-    setAiLoading(true);
-    const nextWaitingMessage = chooseWaitingMessage(
-      submittedMessage.content,
-      previousWaitingMessage.current,
-    );
-    previousWaitingMessage.current = nextWaitingMessage;
-    setWaitingMessage(nextWaitingMessage);
-
-    try {
-      const body = createWizrdRequestBody({
-        message: submittedMessage.content,
-        conversationId: activeConversationId,
-        isSignedIn: accountStatus === "signed-in",
-        previousMessages: messages.slice(0, -1),
-        catalogueContext: createRelevantCatalogueContext(
-          catalogueVersion,
-          service,
-          packageOption,
-        ),
-        consultationContext: createConsultationContext(
-          draft,
-          service,
-          packageOption,
-        ),
-      });
-      const response = await invokeWizrdFunction(
-        supabase,
-        body,
-        controller.signal,
-      );
-      if (
-        accountStatus === "signed-in" &&
-        (!response.persisted ||
-          !response.conversationId ||
-          (activeConversationId !== null &&
-            response.conversationId !== activeConversationId))
-      ) {
-        throw new WizrdRequestError("conversation_save_failed");
+    void Promise.resolve().then(() => {
+      try {
+        startConsultationOnce(
+          initiationId,
+          window.sessionStorage,
+          () => {
+            const openingMessage: AIConversationMessage = {
+              id: createAIMessageId(),
+              role: "user",
+              content: createConsultationOpeningMessage(
+                service.name,
+                packageOption.name,
+                packageOption.kind,
+              ),
+            };
+            const messages = [openingMessage];
+            setActiveConversationId(null);
+            setAiMessages(messages);
+            setAiInput("");
+            setAiError(null);
+            void requestAssistant(messages, true);
+          },
+        );
+      } catch {
+        setAiError(
+          "This consultation could not be started safely. Please return to the package and try again.",
+        );
       }
-
-      if (aiRequestController.current !== controller) return;
-      if (accountStatus === "signed-in" && response.conversationId) {
-        setActiveConversationId(response.conversationId);
-        try {
-          setConversations(await loadSavedConversations(supabase));
-          setConversationError(null);
-        } catch {
-          setConversationError(
-            "WiZrd replied, but the conversation list could not be refreshed.",
-          );
-        }
-      }
-      setAiMessages([
-        ...messages,
-        {
-          id: crypto.randomUUID(),
-          role: "assistant",
-          content: response.reply,
-        },
-      ]);
-    } catch (error) {
-      if (aiRequestController.current !== controller) return;
-      setAiError(
-        controller.signal.aborted
-          ? "Response stopped. You can retry it."
-          : error instanceof Error
-            ? error.message
-            : "WiZrd encountered an unexpected error. Please try again.",
-      );
-    } finally {
-      if (aiRequestController.current === controller) {
-        aiRequestController.current = null;
-        setAiLoading(false);
-        setWaitingMessage(null);
-      }
-    }
-  }
+    });
+  }, [
+    accountStatus,
+    conversationLoading,
+    conversationsLoading,
+    initiationId,
+    packageOption.kind,
+    packageOption.name,
+    requestAssistant,
+    service.name,
+  ]);
 
   function handleSendAIMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -379,7 +419,7 @@ export function ConsultationScreen({
 
     const nextMessages = [
       ...aiMessages,
-      { id: crypto.randomUUID(), role: "user" as const, content: text },
+      { id: createAIMessageId(), role: "user" as const, content: text },
     ];
     setAiMessages(nextMessages);
     setAiInput("");
@@ -388,11 +428,9 @@ export function ConsultationScreen({
 
   function handleRetryAIResponse() {
     if (aiLoading) return;
-    const lastUserIndex = aiMessages.findLastIndex(
-      (message) => message.role === "user",
-    );
-    if (lastUserIndex < 0) return;
-    void requestAssistant(aiMessages.slice(0, lastUserIndex + 1));
+    const messages = getMessagesForAIResponseRetry(aiMessages);
+    if (!messages) return;
+    void requestAssistant(messages);
   }
 
   function handleClearAIConversation() {
@@ -637,39 +675,11 @@ export function ConsultationScreen({
             </div>
           ) : null}
 
-          <form
-            className="message-composer consultation-note-composer"
-            onSubmit={handleSaveMessage}
-          >
-            <label className="visually-hidden" htmlFor="project-note">
-              Save a project note
-            </label>
-            <textarea
-              autoComplete="off"
-              id="project-note"
-              maxLength={4000}
-              onChange={(event) => setInput(event.target.value)}
-              placeholder="Optional: save a separate project note (not sent to AI)…"
-              rows={1}
-              value={input}
-            />
-            <button
-              aria-label="Save project note locally"
-              className="portal-button portal-button--quiet"
-              disabled={!input.trim()}
-              type="submit"
-            >
-              Save note
-            </button>
-          </form>
-
-          <p className="consultation-disclaimer" role="status">
-            {storageError ??
-              statusMessage ??
-              (accountStatus === "signed-in"
-                ? "Your signed-in conversation is saved to your account. Project notes are separate and saved in this browser session."
-                : "Guest conversation messages stay in this page's memory and are not saved. Project notes are separate and saved in this browser session.")}
-          </p>
+          {storageError ? (
+            <p className="consultation-disclaimer" role="alert">
+              {storageError}
+            </p>
+          ) : null}
         </section>
       </div>
     </section>

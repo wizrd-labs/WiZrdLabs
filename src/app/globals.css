@@ -2483,23 +2483,6 @@ input:focus-visible {
   min-height: 48px;
 }
 
-.consultation-note-composer {
-  margin-top: 8px;
-}
-
-.consultation-note-composer textarea {
-  min-height: 40px;
-  max-height: 72px;
-  padding-top: 9px;
-  padding-bottom: 9px;
-  font-size: 0.8rem;
-}
-
-.consultation-note-composer .portal-button {
-  min-width: 85px;
-  min-height: 40px;
-}
-
 .consultation-disclaimer {
   min-height: 31px;
   flex: 0 0 auto;

@@ -17,6 +17,106 @@ export type SavedConversation = {
   updatedAt: string | null;
 };
 
+let localMessageIdCounter = 0;
+const consultationInitiationPrefix = "wizrd:consultation-initiation:";
+const consultationInitiationIdPattern = /^[a-z0-9-]{1,120}$/i;
+
+export function createAIMessageId(): string {
+  const cryptoApi = globalThis.crypto;
+  if (typeof cryptoApi?.randomUUID === "function") {
+    return cryptoApi.randomUUID();
+  }
+  if (typeof cryptoApi?.getRandomValues === "function") {
+    const bytes = cryptoApi.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0"));
+    return `${hex.slice(0, 4).join("")}-${hex.slice(4, 6).join("")}-${hex.slice(6, 8).join("")}-${hex.slice(8, 10).join("")}-${hex.slice(10).join("")}`;
+  }
+
+  localMessageIdCounter += 1;
+  return `message-${Date.now().toString(36)}-${localMessageIdCounter.toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+export function createConsultationInitiationId(): string {
+  return `init-${createAIMessageId()}`;
+}
+
+type ConsultationInitiationStorage = Pick<Storage, "getItem" | "setItem">;
+
+function getConsultationInitiationKey(id: string): string {
+  if (!isConsultationInitiationId(id)) {
+    throw new Error("The consultation start link is invalid.");
+  }
+  return `${consultationInitiationPrefix}${id}`;
+}
+
+export function isConsultationInitiationId(
+  value: string | null,
+): value is string {
+  return value !== null && consultationInitiationIdPattern.test(value);
+}
+
+export function registerConsultationInitiation(
+  id: string,
+  storage: ConsultationInitiationStorage,
+): void {
+  const key = getConsultationInitiationKey(id);
+  if (storage.getItem(key) !== null) {
+    throw new Error("This consultation has already been started.");
+  }
+  storage.setItem(key, "pending");
+}
+
+export function claimConsultationInitiation(
+  id: string,
+  storage: ConsultationInitiationStorage,
+): boolean {
+  const key = getConsultationInitiationKey(id);
+  if (storage.getItem(key) !== "pending") {
+    return false;
+  }
+  storage.setItem(key, "claimed");
+  return true;
+}
+
+export function isPendingConsultationInitiation(
+  id: string | null,
+  storage: Pick<Storage, "getItem">,
+): boolean {
+  return id !== null && storage.getItem(getConsultationInitiationKey(id)) === "pending";
+}
+
+export function startConsultationOnce(
+  id: string,
+  storage: ConsultationInitiationStorage,
+  start: () => void,
+): boolean {
+  if (!claimConsultationInitiation(id, storage)) {
+    return false;
+  }
+  start();
+  return true;
+}
+
+export function createConsultationOpeningMessage(
+  serviceName: string,
+  offerName: string,
+  offerType: SelectableOffer["kind"],
+): string {
+  const offerLabel = offerType === "package" ? "package" : "offer";
+  return `I'd like to discuss the ${offerName} ${offerLabel} under ${serviceName}. Please help me understand how it fits my needs and guide me through the next steps.`;
+}
+
+export function getMessagesForAIResponseRetry(
+  messages: AIConversationMessage[],
+): AIConversationMessage[] | null {
+  const lastUserIndex = messages.findLastIndex(
+    (message) => message.role === "user",
+  );
+  return lastUserIndex < 0 ? null : messages.slice(0, lastUserIndex + 1);
+}
+
 type WizrdRequestOptions = {
   message: string;
   conversationId: string | null;
@@ -71,6 +171,7 @@ export function createRelevantCatalogueContext(
   return {
     catalogue_version: version,
     service: {
+      key: service.id,
       id: service.id,
       name: service.name,
       category_id: service.categoryId,
@@ -83,6 +184,7 @@ export function createRelevantCatalogueContext(
       },
     },
     offer: {
+      key: offer.id,
       id: offer.id,
       type: offer.kind,
       name: offer.name,
@@ -95,6 +197,31 @@ export function createRelevantCatalogueContext(
       revision_allowance: offer.revisionAllowance,
       support_period: offer.supportPeriod,
     },
+  };
+}
+
+export function createConsultationSelectionContext(
+  service: ServiceOption,
+  offer: SelectableOffer,
+): Record<string, Json> {
+  const selection = {
+    service_key: service.id,
+    service_name: service.name,
+    offer_key: offer.id,
+    offer_name: offer.name,
+    offer_type: offer.kind,
+  };
+  return {
+    selection: {
+      service_id: service.id,
+      service_key: service.id,
+      service_name: service.name,
+      offer_id: offer.id,
+      offer_key: offer.id,
+      offer_name: offer.name,
+      offer_type: offer.kind,
+    },
+    selected_offer: selection,
   };
 }
 
