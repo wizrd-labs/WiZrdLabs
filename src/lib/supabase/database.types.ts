@@ -35,6 +35,36 @@ export type Database = {
   }
   public: {
     Tables: {
+      customer_reviews: {
+        Row: {
+          author_name: string
+          body: string
+          created_at: string
+          customer_id: string
+          id: string
+          links: string[]
+          photo_paths: string[]
+        }
+        Insert: {
+          author_name: string
+          body: string
+          created_at?: string
+          customer_id: string
+          id?: string
+          links?: string[]
+          photo_paths?: string[]
+        }
+        Update: {
+          author_name?: string
+          body?: string
+          created_at?: string
+          customer_id?: string
+          id?: string
+          links?: string[]
+          photo_paths?: string[]
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           avatar_path: string | null

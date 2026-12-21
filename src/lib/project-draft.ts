@@ -198,6 +198,39 @@ export function getProjectDraftKey(
   return `${storagePrefix}:${serviceId}:${packageId}`;
 }
 
+export function getConsultationCreationKey(key: string): string {
+  if (hasMalformedStoredIdempotencyKey(key, [])) {
+    throw new Error("The saved consultation retry key is invalid.");
+  }
+
+  const storedKey = getStoredIdempotencyKey(key, []);
+  if (storedKey) {
+    return storedKey;
+  }
+
+  const cryptoApi = window.crypto;
+  let newKey: string;
+  if (typeof cryptoApi?.randomUUID === "function") {
+    newKey = cryptoApi.randomUUID();
+  } else if (typeof cryptoApi?.getRandomValues === "function") {
+    const bytes = cryptoApi.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0"));
+    newKey = `${hex.slice(0, 4).join("")}-${hex.slice(4, 6).join("")}-${hex.slice(6, 8).join("")}-${hex.slice(8, 10).join("")}-${hex.slice(10).join("")}`;
+  } else {
+    throw new Error(
+      "Secure random values are unavailable. Reload in a secure browser context to continue.",
+    );
+  }
+
+  if (!isIdempotencyKey(newKey)) {
+    throw new Error("A secure consultation retry key could not be created.");
+  }
+  window.sessionStorage.setItem(getIdempotencyStorageKey(key), newKey);
+  return newKey;
+}
+
 export function createEmptyProjectDraft(
   serviceId: string,
   offerId: string,

@@ -17,6 +17,7 @@ import {
 import {
   createEmptyProjectDraft,
   clearProjectDraftWithCleanupReceipt,
+  getConsultationCreationKey,
   getLegacyProjectDraftKeys,
   getProjectDraftKey,
   readProjectDraft,
@@ -234,7 +235,7 @@ export function BriefScreen({ service, packageOption }: BriefScreenProps) {
       }
 
       const approvalRequestKey =
-        draft.idempotencyKey ?? window.crypto.randomUUID();
+        draft.idempotencyKey ?? getConsultationCreationKey(storageKey);
       let acceptedDraft: ProjectDraft = {
         ...draft,
         acceptedAt: draft.acceptedAt ?? Date.now(),

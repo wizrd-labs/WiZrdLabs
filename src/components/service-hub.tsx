@@ -1,8 +1,9 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { ArrowIcon } from "@/components/arrow-icon";
 import { PortalFrame } from "@/components/portal-frame";
 import { RotatingHeadline } from "@/components/rotating-headline";
+import { ServiceIcon } from "@/components/service-icon";
+import type { CatalogueServiceId } from "@/data/catalogue";
 import {
   createServiceCategoryHref,
   serviceCategories,
@@ -48,33 +49,64 @@ export function ServiceHub() {
         </div>
 
         <div className="category-cards">
-          {serviceCategories.map((category, index) => (
-            <Link
-              className={`category-card category-card--${category.id}`}
-              href={createServiceCategoryHref(category.id)}
-              key={category.id}
-            >
-              <span className="category-card__eyebrow">
-                <span className="category-card__index">
-                  <span>0{index + 1}</span>
-                  <span aria-hidden="true" className="category-card__icon">
-                    <svg viewBox="0 0 24 24">{categoryIconPaths[category.id]}</svg>
+          {serviceCategories.map((category, index) => {
+            const iconSets =
+              category.services.length > 5
+                ? [category.services, category.services]
+                : [category.services];
+
+            return (
+              <Link
+                aria-label={`Explore ${category.name} services`}
+                className={`category-card category-card--${category.id}`}
+                href={createServiceCategoryHref(category.id)}
+                key={category.id}
+              >
+                <span className="category-card__eyebrow">
+                  <span className="category-card__index">
+                    <span>0{index + 1}</span>
+                    <span aria-hidden="true" className="category-card__icon">
+                      <svg viewBox="0 0 24 24">{categoryIconPaths[category.id]}</svg>
+                    </span>
+                  </span>
+                  <span>
+                    {String(category.services.length).padStart(2, "0")} SERVICES
                   </span>
                 </span>
-                <span>{String(category.services.length).padStart(2, "0")} SERVICES</span>
-              </span>
-              <span className="category-card__content">
-                <span className="category-card__title">{category.name}</span>
-                <span className="category-card__description">
-                  {category.description}
+                <span className="category-card__content">
+                  <span className="category-card__title">{category.name}</span>
+                  <span className="category-card__description">
+                    {category.description}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={`category-service-icons${category.services.length > 5 ? " category-service-icons--animated" : ""}`}
+                  >
+                    <span className="category-service-icons__track">
+                      {iconSets.map((services, setIndex) => (
+                        <span
+                          className="category-service-icons__set"
+                          key={`${category.id}-service-icons-${setIndex}`}
+                        >
+                          {services.map((service) => (
+                            <span
+                              className="category-service-icons__item"
+                              key={service.id}
+                              title={service.name}
+                            >
+                              <ServiceIcon
+                                serviceId={service.id as CatalogueServiceId}
+                              />
+                            </span>
+                          ))}
+                        </span>
+                      ))}
+                    </span>
+                  </span>
                 </span>
-              </span>
-              <span className="category-card__footer">
-                <span>Explore category</span>
-                <ArrowIcon diagonal />
-              </span>
-            </Link>
-          ))}
+              </Link>
+            );
+          })}
         </div>
       </section>
     </PortalFrame>
