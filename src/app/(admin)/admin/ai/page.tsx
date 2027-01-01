@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import {
   AdminMetric,
@@ -15,6 +16,7 @@ import {
   getSingleQueryValue,
   type RouteSearchParams,
 } from "@/lib/route-query";
+import AdminLoading from "../loading";
 
 const usageFields = new Set<string>(AI_USAGE_FIELD_ALLOWLIST);
 
@@ -28,7 +30,26 @@ function getSafeUsageFields(record: Record<string, unknown>) {
   );
 }
 
-export default async function AdminAIPage({
+export default function AdminAIPage({
+  searchParams,
+}: {
+  searchParams: RouteSearchParams;
+}) {
+  return (
+    <div className="admin-page">
+      <AdminPageIntro
+        eyebrow="INTELLIGENCE / WIZRD AI"
+        title="AI operations"
+        description="Conversation records, message volume and available usage fields. Transcript content is only retrieved through a separately authorized detail endpoint."
+      />
+      <Suspense fallback={<AdminLoading />}>
+        <AdminAIData searchParams={searchParams} />
+      </Suspense>
+    </div>
+  );
+}
+
+async function AdminAIData({
   searchParams,
 }: {
   searchParams: RouteSearchParams;
@@ -39,12 +60,7 @@ export default async function AdminAIPage({
   );
 
   return (
-    <div className="admin-page">
-      <AdminPageIntro
-        eyebrow="INTELLIGENCE / WIZRD AI"
-        title="AI operations"
-        description="Conversation records, message volume and available usage fields. Transcript content is only retrieved through a separately authorized detail endpoint."
-      />
+    <>
       <section aria-label="AI metrics" className="admin-metrics admin-metrics--compact">
         <AdminMetric
           label="Conversations"
@@ -131,6 +147,6 @@ export default async function AdminAIPage({
           />
         </AdminPanel>
       </div>
-    </div>
+    </>
   );
 }

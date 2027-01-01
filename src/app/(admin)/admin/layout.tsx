@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { io } from "next/cache";
 import { redirect } from "next/navigation";
 import { AdminAccessError, requireAdmin } from "@/lib/admin/require-admin";
 import { AdminAccessNotice, AdminShell } from "@/components/admin/admin-shell";
+import AdminLoading from "./loading";
 import { createAuthHref } from "@/lib/auth-routes";
 
 export const metadata: Metadata = {
@@ -56,7 +57,7 @@ export default async function AdminLayout({
   }
   return (
     <AdminShell identity={admin.user.email ?? "Verified owner"}>
-      {children}
+      <Suspense fallback={<AdminLoading />}>{children}</Suspense>
     </AdminShell>
   );
 }
