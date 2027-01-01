@@ -138,6 +138,17 @@ export type Database = {
         }
         Relationships: []
       }
+      social_accounts: {
+        Row: {
+          account_name: string
+          id: string
+          platform: string
+          status: string
+        }
+        Insert: never
+        Update: never
+        Relationships: []
+      }
       project_status_history: {
         Row: {
           actor_type: string

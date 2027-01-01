@@ -1,4 +1,5 @@
 import Link from "next/link";
+import Image from "next/image";
 import type { ReactNode } from "react";
 import { PortalFrame } from "@/components/portal-frame";
 import { RotatingHeadline } from "@/components/rotating-headline";
@@ -47,6 +48,25 @@ export function ServiceHub() {
             <span className="spectrum-link__label">How we work</span>
           </Link>
         </div>
+
+        <Link
+          aria-label="Open the Spellcast social dashboard"
+          className="spectrum-link spellcast-home-link"
+          href="/spellcast"
+        >
+          <span aria-hidden="true" className="spellcast-home-link__art">
+            <Image
+              alt=""
+              fill
+              loading="eager"
+              sizes="(max-width: 760px) 200px, 300px"
+              src="/images/spellcast-social-card.png"
+            />
+          </span>
+          <span aria-hidden="true" className="spellcast-home-link__tag">
+            Social
+          </span>
+        </Link>
 
         <div className="category-cards">
           {serviceCategories.map((category, index) => {

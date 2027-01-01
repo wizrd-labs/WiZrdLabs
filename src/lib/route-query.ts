@@ -52,6 +52,10 @@ export function getSafeReturnTo(value: unknown): string {
     return "/account";
   }
 
+  if (pathname === "/spellcast" && keys.length === 0) {
+    return "/spellcast";
+  }
+
   if (pathname === "/admin" && keys.length === 0) {
     return "/admin";
   }

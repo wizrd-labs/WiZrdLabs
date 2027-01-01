@@ -38,4 +38,6 @@ test("admin login return is limited to the exact admin root path", () => {
   assert.equal(exports.getSafeReturnTo("/admin?next=https://evil.example"), "/");
   assert.equal(exports.getSafeReturnTo("//evil.example/admin"), "/");
   assert.equal(exports.getSafeReturnTo("/account"), "/account");
+  assert.equal(exports.getSafeReturnTo("/spellcast"), "/spellcast");
+  assert.equal(exports.getSafeReturnTo("/spellcast?unexpected=1"), "/");
 });

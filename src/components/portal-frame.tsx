@@ -4,6 +4,7 @@ import { PortalMenu } from "@/components/portal-menu";
 
 type PortalFrameProps = {
   children: ReactNode;
+  className?: string;
   backHref?: string;
   backLabel?: string;
   stepLabel?: string;
@@ -14,6 +15,7 @@ type PortalFrameProps = {
 
 export function PortalFrame({
   children,
+  className,
   backHref,
   backLabel = "Back",
   stepLabel,
@@ -23,7 +25,7 @@ export function PortalFrame({
 }: PortalFrameProps) {
   return (
     <div
-      className={`portal-frame${readingMode ? " portal-frame--reading" : ""}${hideWallpaper ? " portal-frame--no-wallpaper" : ""}`}
+      className={`portal-frame${readingMode ? " portal-frame--reading" : ""}${hideWallpaper ? " portal-frame--no-wallpaper" : ""}${className ? ` ${className}` : ""}`}
     >
       <header className="portal-header">
         <div className="portal-header__identity">
