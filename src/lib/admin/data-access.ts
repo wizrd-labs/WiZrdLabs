@@ -1,6 +1,5 @@
 import "server-only";
 
-import { io } from "next/cache";
 import type { User } from "@supabase/supabase-js";
 import { requireAdmin } from "@/lib/admin/require-admin";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
@@ -188,7 +187,6 @@ async function requireServiceClient(): Promise<{
   user: User;
   service: ServiceClient;
 }> {
-  await io();
   const { user } = await requireAdmin();
   return { user, service: createServiceRoleClient() };
 }

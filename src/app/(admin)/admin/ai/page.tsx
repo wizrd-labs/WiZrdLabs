@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { io } from "next/cache";
 import {
   AdminMetric,
   AdminPageIntro,
@@ -54,6 +55,7 @@ async function AdminAIData({
 }: {
   searchParams: RouteSearchParams;
 }) {
+  await io();
   const query = await searchParams;
   const result = await getAdminAI(
     parseAdminPage(getSingleQueryValue(query.page)),
