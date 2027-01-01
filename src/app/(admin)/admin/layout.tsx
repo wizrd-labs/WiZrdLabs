@@ -17,6 +17,14 @@ export default async function AdminLayout({
 }: {
   children: ReactNode;
 }) {
+  return (
+    <Suspense fallback={<AdminLoading />}>
+      <AdminLayoutContent>{children}</AdminLayoutContent>
+    </Suspense>
+  );
+}
+
+async function AdminLayoutContent({ children }: { children: ReactNode }) {
   await io();
 
   let admin: Awaited<ReturnType<typeof requireAdmin>> | null = null;

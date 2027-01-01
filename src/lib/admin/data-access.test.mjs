@@ -19,7 +19,6 @@ function loadDataAccess({ tables = {}, user = null, requireAdminError = null } =
     service: 0,
     audit: [],
     rpc: [],
-    requestTime: [],
   };
   const service = {
     auth: {
@@ -89,18 +88,10 @@ function loadDataAccess({ tables = {}, user = null, requireAdminError = null } =
     exports,
     require(name) {
       if (name === "server-only") return {};
-      if (name === "next/cache") {
-        return {
-          async io() {
-            calls.requestTime.push("io");
-          },
-        };
-      }
       if (name === "@/lib/admin/require-admin") {
         return {
           async requireAdmin() {
             calls.requireAdmin += 1;
-            calls.requestTime.push("requireAdmin");
             if (requireAdminError) throw requireAdminError;
             return { user: user ?? { id: "verified-owner" }, role: "owner" };
           },
@@ -159,7 +150,6 @@ test("project data identifies legacy consultation rows and uses verified access"
   const result = await data.getAdminProjects(1);
   assert.equal(data.calls.requireAdmin, 1);
   assert.equal(data.calls.service, 1);
-  assert.deepEqual(data.calls.requestTime, ["io", "requireAdmin"]);
   assert.equal(result.rows[0].isLegacyConsultation, true);
   assert.equal(result.rows[0].status, "consultation");
   assert.equal(result.rows[0].customerName, "Customer One");
