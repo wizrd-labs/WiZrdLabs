@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import {
   useEffect,
   useRef,
@@ -21,11 +20,51 @@ type ReviewComposerProps = {
   authorName: string;
 };
 
+type ReviewProject = {
+  id: string;
+  service_name: string;
+  offer_name: string;
+  created_at: string;
+  already_submitted: boolean;
+};
+
+function readReviewProjects(value: unknown): ReviewProject[] | null {
+  if (typeof value !== "object" || value === null || !("projects" in value)) {
+    return null;
+  }
+  const projects = value.projects;
+  if (!Array.isArray(projects)) {
+    return null;
+  }
+
+  const validProjects = projects.filter(
+    (project): project is ReviewProject =>
+      typeof project === "object" &&
+      project !== null &&
+      "id" in project &&
+      typeof project.id === "string" &&
+      "service_name" in project &&
+      typeof project.service_name === "string" &&
+      "offer_name" in project &&
+      typeof project.offer_name === "string" &&
+      "created_at" in project &&
+      typeof project.created_at === "string" &&
+      "already_submitted" in project &&
+      typeof project.already_submitted === "boolean",
+  );
+  return validProjects.length === projects.length ? validProjects : null;
+}
+
 export function ReviewComposer({ authorName }: ReviewComposerProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [review, setReview] = useState("");
   const [links, setLinks] = useState("");
   const [photos, setPhotos] = useState<File[]>([]);
+  const [projects, setProjects] = useState<ReviewProject[]>([]);
+  const [projectId, setProjectId] = useState("");
+  const [isLoadingProjects, setIsLoadingProjects] = useState(false);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
+  const [projectLoadAttempt, setProjectLoadAttempt] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
   const [isSuccess, setIsSuccess] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -49,10 +88,69 @@ export function ReviewComposer({ authorName }: ReviewComposerProps) {
     }
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    let active = true;
+    void fetch("/api/reviews/projects")
+      .then(async (response) => {
+        const result: unknown = await response.json().catch(() => null);
+        if (!response.ok) {
+          const errorMessage =
+            typeof result === "object" &&
+            result !== null &&
+            "error" in result &&
+            typeof result.error === "string"
+              ? result.error
+              : "Completed projects could not be loaded.";
+          throw new Error(errorMessage);
+        }
+
+        const loadedProjects = readReviewProjects(result);
+        if (!loadedProjects) {
+          throw new Error("Completed projects could not be loaded.");
+        }
+        return loadedProjects;
+      })
+      .then((loadedProjects) => {
+        if (active) {
+          setProjects(loadedProjects);
+          setProjectId(
+            loadedProjects.find((project) => !project.already_submitted)?.id ??
+              "",
+          );
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setProjectsError(
+            error instanceof Error
+              ? error.message
+              : "Completed projects could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setIsLoadingProjects(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isOpen, projectLoadAttempt]);
+
   function openDialog() {
     setReview("");
     setLinks("");
     setPhotos([]);
+    setProjects([]);
+    setProjectId("");
+    setProjectsError(null);
+    setIsLoadingProjects(true);
     setMessage(null);
     setIsSuccess(false);
     setIsOpen(true);
@@ -106,6 +204,7 @@ export function ReviewComposer({ authorName }: ReviewComposerProps) {
     }
 
     const formData = new FormData();
+    formData.set("project_id", projectId);
     formData.set("review", parsedReview.value);
     formData.set("links", JSON.stringify(parsedLinks.value));
     photos.forEach((photo) => formData.append("photos", photo));
@@ -126,18 +225,28 @@ export function ReviewComposer({ authorName }: ReviewComposerProps) {
           : null;
 
       if (!response.ok) {
-        setMessage(errorMessage ?? "Your review could not be published. Please try again.");
+        setMessage(errorMessage ?? "Your review could not be submitted. Please try again.");
         return;
       }
 
-      setMessage("Your review is now live.");
+      if (
+        typeof result !== "object" ||
+        result === null ||
+        !("submitted" in result) ||
+        result.submitted !== true
+      ) {
+        setMessage("Your review could not be submitted. Please try again.");
+        return;
+      }
+
+      setMessage("Your review has been submitted for approval.");
       setIsSuccess(true);
       setReview("");
       setLinks("");
       setPhotos([]);
       setIsOpen(false);
     } catch {
-      setMessage("Your review could not be published. Check your connection and try again.");
+      setMessage("Your review could not be submitted. Check your connection and try again.");
     } finally {
       setIsSubmitting(false);
     }
@@ -159,8 +268,7 @@ export function ReviewComposer({ authorName }: ReviewComposerProps) {
           className={`account-profile__message${isSuccess ? "" : " account-profile__message--error"}`}
           role="status"
         >
-          {message}{" "}
-          {isSuccess ? <Link href="/reviews">View all reviews</Link> : null}
+          {message}
         </p>
       ) : null}
       <dialog
@@ -188,9 +296,65 @@ export function ReviewComposer({ authorName }: ReviewComposerProps) {
             </button>
           </header>
           <p className="review-composer__privacy">
-            Your review, links, and photos will be visible to everyone on the
-            reviews page as {authorName}.
+            Your review will be submitted as {authorName}. It will appear on the
+            reviews page only after approval.
           </p>
+          {isLoadingProjects ? (
+            <p className="account-profile__message" role="status">
+              Loading your completed projects…
+            </p>
+          ) : projectsError ? (
+            <div>
+              <p className="account-profile__message account-profile__message--error" role="status">
+                {projectsError}
+              </p>
+              <button
+                className="portal-button portal-button--quiet"
+                onClick={() => {
+                  setProjectsError(null);
+                  setIsLoadingProjects(true);
+                  setProjectLoadAttempt((attempt) => attempt + 1);
+                }}
+                type="button"
+              >
+                Try loading projects again
+              </button>
+            </div>
+          ) : projects.length === 0 ? (
+            <p className="account-profile__message" role="status">
+              Reviews can be submitted after a project is completed.
+            </p>
+          ) : !projects.some((project) => !project.already_submitted) ? (
+            <p className="account-profile__message" role="status">
+              You have already submitted a review for each completed project.
+            </p>
+          ) : (
+            <label className="account-name-dialog__field" htmlFor="account-review-project">
+              <span>Completed project</span>
+              <select
+                id="account-review-project"
+                onChange={(event) => setProjectId(event.target.value)}
+                required
+                value={projectId}
+              >
+                {projects.some((project) => !project.already_submitted) ? (
+                  <option disabled value="">
+                    Select a completed project
+                  </option>
+                ) : null}
+                {projects.map((project) => (
+                  <option
+                    disabled={project.already_submitted}
+                    key={project.id}
+                    value={project.id}
+                  >
+                    {project.service_name} — {project.offer_name}
+                    {project.already_submitted ? " (review submitted)" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="account-name-dialog__field" htmlFor="account-review">
             <span>What would you like to share about working with WiZrd Labs?</span>
             <textarea
@@ -279,10 +443,16 @@ export function ReviewComposer({ authorName }: ReviewComposerProps) {
             </button>
             <button
               className="portal-button portal-button--primary"
-              disabled={isSubmitting || !review.trim()}
+              disabled={
+                isSubmitting ||
+                isLoadingProjects ||
+                Boolean(projectsError) ||
+                !projectId ||
+                !review.trim()
+              }
               type="submit"
             >
-              {isSubmitting ? "Publishing…" : "Publish review"}
+              {isSubmitting ? "Submitting…" : "Submit for approval"}
             </button>
           </div>
         </form>

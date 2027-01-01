@@ -4,18 +4,97 @@ import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import {
   maxReviewPhotoBytes,
   maxReviewPhotos,
-  getReviewPhotoExtension,
   parseReviewBody,
   parseReviewLinks,
+  parseReviewProjectId,
 } from "@/lib/review-validation";
+import {
+  normalizeReviewPhoto,
+  type NormalizedReviewPhoto,
+} from "@/lib/review-image-validation";
 
 const reviewPhotoBucket = "customer-review-photos";
 const maxRequestBodyBytes = maxReviewPhotos * maxReviewPhotoBytes + 1024 * 1024;
+const pageSize = 12;
+const signedPhotoLifetimeSeconds = 5 * 60;
 const reviewColumns =
   "id, author_name, body, links, photo_paths, created_at" as const;
+const uuidPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const timestampPattern =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 function errorResponse(status: number, message: string): Response {
   return Response.json({ error: message }, { status });
+}
+
+function isSameOriginRequest(request: Request): boolean {
+  const origin = request.headers.get("origin");
+  if (!origin) {
+    return false;
+  }
+
+  try {
+    return new URL(origin).origin === new URL(request.url).origin;
+  } catch {
+    return false;
+  }
+}
+
+async function readFormDataWithinLimit(
+  request: Request,
+): Promise<
+  | { ok: true; formData: FormData }
+  | { ok: false; status: 400 | 413 }
+> {
+  const contentLength = Number(request.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > maxRequestBodyBytes) {
+    return { ok: false, status: 413 };
+  }
+
+  const reader = request.body?.getReader();
+  if (!reader) {
+    return { ok: false, status: 400 };
+  }
+
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      totalBytes += value.byteLength;
+      if (totalBytes > maxRequestBodyBytes) {
+        await reader.cancel();
+        return { ok: false, status: 413 };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { ok: false, status: 400 };
+  } finally {
+    reader.releaseLock();
+  }
+
+  const body = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  try {
+    const formData = await new Response(body, {
+      headers: {
+        "content-type": request.headers.get("content-type") ?? "",
+      },
+    }).formData();
+    return { ok: true, formData };
+  } catch {
+    return { ok: false, status: 400 };
+  }
 }
 
 async function removeUploadedPhotos(
@@ -31,34 +110,16 @@ async function removeUploadedPhotos(
       .from(reviewPhotoBucket)
       .remove(paths);
     if (error) {
-      console.error(
-        "Uploaded review photos could not be cleaned up.",
-        error.message,
-      );
+      console.error("Uploaded review photos could not be cleaned up.");
     }
-  } catch (error) {
-    console.error(
-      "Uploaded review photos could not be cleaned up.",
-      error instanceof Error ? error.message : error,
-    );
+  } catch {
+    console.error("Uploaded review photos could not be cleaned up.");
   }
 }
 
 export async function POST(request: Request): Promise<Response> {
-  const origin = request.headers.get("origin");
-  if (origin) {
-    try {
-      if (new URL(origin).origin !== new URL(request.url).origin) {
-        return errorResponse(403, "Review submissions must come from this site.");
-      }
-    } catch {
-      return errorResponse(403, "Review submissions must come from this site.");
-    }
-  }
-
-  const contentLength = Number(request.headers.get("content-length"));
-  if (Number.isFinite(contentLength) && contentLength > maxRequestBodyBytes) {
-    return errorResponse(413, "Review submissions cannot exceed 21 MB.");
+  if (!isSameOriginRequest(request)) {
+    return errorResponse(403, "Review submissions must come from this site.");
   }
 
   const customerClient = await createCookieClient();
@@ -70,15 +131,21 @@ export async function POST(request: Request): Promise<Response> {
     data: { user },
     error: authError,
   } = await customerClient.auth.getUser();
-  if (authError || !user) {
-    return errorResponse(401, "A valid customer session is required.");
+  if (authError || !user || user.is_anonymous) {
+    return errorResponse(401, "A signed-in customer session is required.");
   }
 
-  let formData: FormData;
-  try {
-    formData = await request.formData();
-  } catch {
-    return errorResponse(400, "The review submission must be valid form data.");
+  const parsedForm = await readFormDataWithinLimit(request);
+  if (!parsedForm.ok) {
+    return parsedForm.status === 413
+      ? errorResponse(413, "Review submissions cannot exceed 21 MiB.")
+      : errorResponse(400, "The review submission must be valid form data.");
+  }
+
+  const { formData } = parsedForm;
+  const projectId = parseReviewProjectId(formData.get("project_id"));
+  if (!projectId.ok) {
+    return errorResponse(400, projectId.message);
   }
 
   const body = parseReviewBody(formData.get("review"));
@@ -98,26 +165,82 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const submittedPhotos = formData.getAll("photos");
-  const photos: { file: File; extension: string }[] = [];
+  if (submittedPhotos.length > maxReviewPhotos) {
+    return errorResponse(400, `Add up to ${maxReviewPhotos} photos.`);
+  }
+  const photoFiles: File[] = [];
   for (const photo of submittedPhotos) {
     if (!(photo instanceof File)) {
       return errorResponse(400, "Review photos must be uploaded as image files.");
     }
-    const extension = getReviewPhotoExtension(photo.type);
     if (
       photo.size === 0 ||
       photo.size > maxReviewPhotoBytes ||
-      !extension
+      !["image/jpeg", "image/png", "image/webp"].includes(photo.type)
     ) {
       return errorResponse(
         400,
-        "Choose JPEG, PNG, or WebP images that are 5 MB or smaller each.",
+        "Choose JPEG, PNG, or WebP images that are 5 MiB or smaller each.",
       );
     }
-    photos.push({ file: photo, extension });
+    photoFiles.push(photo);
   }
-  if (photos.length > maxReviewPhotos) {
-    return errorResponse(400, `Add up to ${maxReviewPhotos} photos.`);
+
+  const { data: project, error: projectError } = await customerClient
+    .from("projects")
+    .select("id")
+    .eq("id", projectId.value)
+    .eq("customer_id", user.id)
+    .eq("status", "completed")
+    .maybeSingle();
+  if (projectError) {
+    return errorResponse(500, "Your completed project could not be verified.");
+  }
+  if (!project) {
+    return errorResponse(
+      400,
+      "Choose one of your completed projects to submit a review.",
+    );
+  }
+
+  let serviceClient: ReturnType<typeof createServiceRoleClient>;
+  try {
+    serviceClient = createServiceRoleClient();
+  } catch {
+    return errorResponse(500, "Review submissions are unavailable right now.");
+  }
+
+  const { data: existingReview, error: existingReviewError } = await serviceClient
+    .from("customer_reviews")
+    .select("id")
+    .eq("project_id", projectId.value)
+    .maybeSingle();
+  if (existingReviewError) {
+    return errorResponse(500, "Your project review status could not be checked.");
+  }
+  if (existingReview) {
+    return errorResponse(
+      409,
+      "A review has already been submitted for this project.",
+    );
+  }
+
+  const normalizedPhotos: NormalizedReviewPhoto[] = [];
+  for (const photo of photoFiles) {
+    let normalized: NormalizedReviewPhoto | null;
+    try {
+      normalized = await normalizeReviewPhoto(photo);
+    } catch {
+      console.error("Review photo verification failed unexpectedly.");
+      return errorResponse(500, "Review photos could not be verified right now.");
+    }
+    if (!normalized) {
+      return errorResponse(
+        400,
+        "One or more photos could not be verified as a valid JPEG, PNG, or WebP image.",
+      );
+    }
+    normalizedPhotos.push(normalized);
   }
 
   const { data: profile, error: profileError } = await customerClient
@@ -146,16 +269,15 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const uploadedPaths: string[] = [];
-  let serviceClient: ReturnType<typeof createServiceRoleClient> | null = null;
   try {
-    serviceClient = createServiceRoleClient();
-    for (const { file: photo, extension } of photos) {
-      const path = `${randomUUID()}.${extension}`;
+    for (const photo of normalizedPhotos) {
+      const path = `${user.id}/${randomUUID()}.${photo.extension}`;
+      uploadedPaths.push(path);
       const { error: uploadError } = await serviceClient.storage
         .from(reviewPhotoBucket)
-        .upload(path, photo, {
+        .upload(path, photo.bytes, {
           cacheControl: "31536000",
-          contentType: photo.type,
+          contentType: photo.contentType,
           upsert: false,
         });
 
@@ -163,10 +285,9 @@ export async function POST(request: Request): Promise<Response> {
         await removeUploadedPhotos(serviceClient, uploadedPaths);
         return errorResponse(500, "A review photo could not be saved.");
       }
-      uploadedPaths.push(path);
     }
 
-    const { data: review, error: insertError } = await serviceClient
+    const { error: insertError } = await serviceClient
       .from("customer_reviews")
       .insert({
         author_name: authorName,
@@ -174,33 +295,32 @@ export async function POST(request: Request): Promise<Response> {
         customer_id: user.id,
         links: links.value,
         photo_paths: uploadedPaths,
-      })
-      .select(reviewColumns)
-      .single();
+        project_id: projectId.value,
+        status: "pending",
+      });
 
-    if (insertError || !review) {
+    if (insertError) {
       await removeUploadedPhotos(serviceClient, uploadedPaths);
-      return errorResponse(500, "Your review could not be published.");
+      if (insertError.code === "23505") {
+        return errorResponse(
+          409,
+          "A review has already been submitted for this project.",
+        );
+      }
+      console.error("Review insertion failed.");
+      return errorResponse(500, "Your review could not be submitted. Please try again.");
     }
 
-    return Response.json({ review }, { status: 201 });
-  } catch (error) {
-    if (serviceClient) {
-      await removeUploadedPhotos(serviceClient, uploadedPaths);
-    }
-    console.error(
-      "Review submission failed.",
-      error instanceof Error ? error.message : error,
+    return Response.json(
+      { submitted: true, message: "Your review has been submitted for approval." },
+      { status: 201 },
     );
-    return errorResponse(500, "Your review could not be published. Please try again.");
+  } catch {
+    await removeUploadedPhotos(serviceClient, uploadedPaths);
+    console.error("Review submission failed.");
+    return errorResponse(500, "Your review could not be submitted. Please try again.");
   }
 }
-
-const pageSize = 12;
-const uuidPattern =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const timestampPattern =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url);
@@ -218,14 +338,17 @@ export async function GET(request: Request): Promise<Response> {
     return errorResponse(400, "The review page cursor is invalid.");
   }
 
-  const client = await createCookieClient();
-  if (!client) {
+  let client: ReturnType<typeof createServiceRoleClient>;
+  try {
+    client = createServiceRoleClient();
+  } catch {
     return errorResponse(500, "Supabase server configuration is unavailable.");
   }
 
   let query = client
     .from("customer_reviews")
     .select(reviewColumns)
+    .eq("status", "approved")
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(pageSize + 1);
@@ -237,12 +360,37 @@ export async function GET(request: Request): Promise<Response> {
 
   const { data, error } = await query;
   if (error) {
-    console.error("Public reviews could not be loaded.", error.message);
+    console.error("Public reviews could not be loaded.");
     return errorResponse(500, "Reviews could not be loaded. Please try again.");
+  }
+
+  const pageReviews = data.slice(0, pageSize);
+  const reviews = [];
+  for (const review of pageReviews) {
+    const photoUrls: string[] = [];
+    for (const path of review.photo_paths) {
+      const { data: signedPhoto, error: signingError } = await client.storage
+        .from(reviewPhotoBucket)
+        .createSignedUrl(path, signedPhotoLifetimeSeconds);
+      if (signingError || !signedPhoto) {
+        console.error("An approved review photo could not be signed.");
+        return errorResponse(500, "Reviews could not be loaded. Please try again.");
+      }
+      photoUrls.push(signedPhoto.signedUrl);
+    }
+
+    reviews.push({
+      id: review.id,
+      author_name: review.author_name,
+      body: review.body,
+      links: review.links,
+      created_at: review.created_at,
+      photo_urls: photoUrls,
+    });
   }
 
   return Response.json({
     hasMore: data.length > pageSize,
-    reviews: data.slice(0, pageSize),
+    reviews,
   });
 }

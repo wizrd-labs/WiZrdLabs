@@ -3,20 +3,18 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { getSupabasePublicConfig } from "@/lib/supabase/config";
 import type { Tables } from "@/lib/supabase/database.types";
 
 type Review = Pick<
   Tables<"customer_reviews">,
-  "id" | "author_name" | "body" | "links" | "photo_paths" | "created_at"
->;
+  "id" | "author_name" | "body" | "links" | "created_at"
+> & { photo_urls: string[] };
 
 type ReviewPage = {
   hasMore: boolean;
   reviews: Review[];
 };
 
-const reviewPhotoBucket = "customer-review-photos";
 const dateFormatter = new Intl.DateTimeFormat("en", {
   dateStyle: "long",
   timeZone: "UTC",
@@ -34,8 +32,22 @@ function isReview(value: unknown): value is Review {
     typeof review.created_at === "string" &&
     Array.isArray(review.links) &&
     review.links.every((link) => typeof link === "string") &&
-    Array.isArray(review.photo_paths) &&
-    review.photo_paths.every((path) => typeof path === "string")
+    Array.isArray(review.photo_urls) &&
+    review.photo_urls.every((url) => {
+      if (typeof url !== "string") {
+        return false;
+      }
+      try {
+        const parsed = new URL(url);
+        return (
+          (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+          !parsed.username &&
+          !parsed.password
+        );
+      } catch {
+        return false;
+      }
+    })
   );
 }
 
@@ -69,14 +81,6 @@ function getLinkLabel(link: string): string {
   } catch {
     return link;
   }
-}
-
-function getPublicPhotoUrl(baseUrl: string, path: string): string {
-  const encodedPath = path
-    .split("/")
-    .map((segment) => encodeURIComponent(segment))
-    .join("/");
-  return `${baseUrl.replace(/\/+$/, "")}/storage/v1/object/public/${reviewPhotoBucket}/${encodedPath}`;
 }
 
 async function fetchReviewPage(cursor?: Review): Promise<ReviewPage> {
@@ -178,8 +182,6 @@ export function ReviewsFeed() {
     }
   }
 
-  const supabaseConfig = getSupabasePublicConfig();
-
   return (
     <section aria-labelledby="reviews-title" className="reviews-screen">
       <header className="reviews-screen__header">
@@ -231,69 +233,63 @@ export function ReviewsFeed() {
             </p>
           ) : null}
           <ol className="reviews-feed">
-            {reviews.map((review) => {
-              const photoUrls =
-                supabaseConfig === null
-                  ? []
-                  : review.photo_paths.map((path) =>
-                      getPublicPhotoUrl(supabaseConfig.url, path),
-                    );
-
-              return (
-                <li className="reviews-feed__item" key={review.id}>
-                  <article className="review-card">
-                    <header className="review-card__header">
-                      <span aria-hidden="true" className="review-card__avatar">
-                        {getInitials(review.author_name) || "W"}
-                      </span>
-                      <div className="review-card__identity">
-                        <h2>{review.author_name}</h2>
-                        <time dateTime={review.created_at}>
-                          {dateFormatter.format(new Date(review.created_at))}
-                        </time>
-                      </div>
-                      <span className="review-card__label">Customer review</span>
-                    </header>
-                    <p className="review-card__body">{review.body}</p>
-                    {review.links.length > 0 ? (
-                      <ul aria-label="Links shared with this review" className="review-card__links">
-                        {review.links.map((link) => (
-                          <li key={link}>
-                            <a href={link} rel="noreferrer" target="_blank">
-                              <span aria-hidden="true">↗</span>
-                              {getLinkLabel(link)}
-                            </a>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
-                    {photoUrls.length > 0 ? (
-                      <div className="review-card__photos">
-                        {photoUrls.map((photoUrl, index) => (
-                          <a
-                            aria-label={`Open photo ${index + 1} shared by ${review.author_name}`}
-                            className="review-card__photo"
-                            href={photoUrl}
-                            key={review.photo_paths[index]}
-                            rel="noreferrer"
-                            target="_blank"
-                          >
-                            <Image
-                              alt={`Photo ${index + 1} shared with ${review.author_name}’s review`}
-                              height={600}
-                              loading="lazy"
-                              src={photoUrl}
-                              unoptimized
-                              width={800}
-                            />
+            {reviews.map((review) => (
+              <li className="reviews-feed__item" key={review.id}>
+                <article className="review-card">
+                  <header className="review-card__header">
+                    <span aria-hidden="true" className="review-card__avatar">
+                      {getInitials(review.author_name) || "W"}
+                    </span>
+                    <div className="review-card__identity">
+                      <h2>{review.author_name}</h2>
+                      <time dateTime={review.created_at}>
+                        {dateFormatter.format(new Date(review.created_at))}
+                      </time>
+                    </div>
+                    <span className="review-card__label">Customer review</span>
+                  </header>
+                  <p className="review-card__body">{review.body}</p>
+                  {review.links.length > 0 ? (
+                    <ul
+                      aria-label="Links shared with this review"
+                      className="review-card__links"
+                    >
+                      {review.links.map((link) => (
+                        <li key={link}>
+                          <a href={link} rel="noreferrer" target="_blank">
+                            <span aria-hidden="true">↗</span>
+                            {getLinkLabel(link)}
                           </a>
-                        ))}
-                      </div>
-                    ) : null}
-                  </article>
-                </li>
-              );
-            })}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {review.photo_urls.length > 0 ? (
+                    <div className="review-card__photos">
+                      {review.photo_urls.map((photoUrl, index) => (
+                        <a
+                          aria-label={`Open photo ${index + 1} shared by ${review.author_name}`}
+                          className="review-card__photo"
+                          href={photoUrl}
+                          key={photoUrl}
+                          rel="noreferrer"
+                          target="_blank"
+                        >
+                          <Image
+                            alt={`Photo ${index + 1} shared with ${review.author_name}’s review`}
+                            height={600}
+                            loading="lazy"
+                            src={photoUrl}
+                            unoptimized
+                            width={800}
+                          />
+                        </a>
+                      ))}
+                    </div>
+                  ) : null}
+                </article>
+              </li>
+            ))}
           </ol>
           {hasMore ? (
             <div className="reviews-screen__more">

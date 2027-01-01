@@ -35,6 +35,40 @@ export type Database = {
   }
   public: {
     Tables: {
+      admin_memberships: {
+        Row: {
+          active: boolean
+          created_at: string
+          created_by: string | null
+          role: "owner"
+          user_id: string
+        }
+        Insert: never
+        Update: never
+        Relationships: []
+      }
+      admin_activity_log: {
+        Row: {
+          action: string
+          actor_user_id: string
+          created_at: string
+          id: string
+          metadata: Json
+          resource_id: string | null
+          resource_type: string
+        }
+        Insert: {
+          action: string
+          actor_user_id: string
+          created_at?: string
+          id?: string
+          metadata?: Json
+          resource_id?: string | null
+          resource_type: string
+        }
+        Update: never
+        Relationships: []
+      }
       customer_reviews: {
         Row: {
           author_name: string
@@ -44,6 +78,9 @@ export type Database = {
           id: string
           links: string[]
           photo_paths: string[]
+          project_id: string
+          status: "pending" | "approved" | "rejected"
+          moderated_at: string | null
         }
         Insert: {
           author_name: string
@@ -53,6 +90,9 @@ export type Database = {
           id?: string
           links?: string[]
           photo_paths?: string[]
+          project_id: string
+          status?: "pending" | "approved" | "rejected"
+          moderated_at?: string | null
         }
         Update: {
           author_name?: string
@@ -62,8 +102,19 @@ export type Database = {
           id?: string
           links?: string[]
           photo_paths?: string[]
+          project_id?: string
+          status?: "pending" | "approved" | "rejected"
+          moderated_at?: string | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "customer_reviews_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: true
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       profiles: {
         Row: {
@@ -138,6 +189,13 @@ export type Database = {
           id: string
           conversation_id: string
         }
+        ComputedFields: never
+        Insert: never
+        Update: never
+        Relationships: []
+      }
+      ai_usage: {
+        Row: Record<string, Json | undefined>
         ComputedFields: never
         Insert: never
         Update: never
@@ -291,6 +349,16 @@ export type Database = {
           source_draft_id: string
           status: string
           submitted_at: string
+        }>
+      }
+      admin_ai_usage_page: {
+        Args: {
+          p_limit: number
+          p_offset: number
+        }
+        Returns: Array<{
+          usage_rows: Json
+          total_count: number
         }>
       }
     }

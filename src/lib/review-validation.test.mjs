@@ -6,6 +6,7 @@ import {
   maxReviewLinks,
   parseReviewBody,
   parseReviewLinks,
+  parseReviewProjectId,
 } from "./review-validation.ts";
 
 describe("review submission validation", () => {
@@ -36,5 +37,16 @@ describe("review submission validation", () => {
   it("allows only supported review-photo formats", () => {
     assert.equal(getReviewPhotoExtension("image/jpeg"), "jpg");
     assert.equal(getReviewPhotoExtension("image/svg+xml"), null);
+  });
+
+  it("accepts only UUID project identifiers", () => {
+    assert.deepEqual(
+      parseReviewProjectId("f3b2fb8d-1d2c-4a46-9e2e-6b53381703d6"),
+      {
+        ok: true,
+        value: "f3b2fb8d-1d2c-4a46-9e2e-6b53381703d6",
+      },
+    );
+    assert.equal(parseReviewProjectId("not-a-project").ok, false);
   });
 });

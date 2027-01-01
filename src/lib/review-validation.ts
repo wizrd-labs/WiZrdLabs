@@ -21,6 +21,22 @@ type ValidationResult<T> =
   | { ok: true; value: T }
   | { ok: false; message: string };
 
+export function parseReviewProjectId(value: unknown): ValidationResult<string> {
+  if (
+    typeof value !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      value,
+    )
+  ) {
+    return {
+      ok: false,
+      message: "Choose one of your completed projects.",
+    };
+  }
+
+  return { ok: true, value: value.toLowerCase() };
+}
+
 export function parseReviewBody(value: unknown): ValidationResult<string> {
   if (typeof value !== "string") {
     return { ok: false, message: "Write a few words before sharing your review." };
